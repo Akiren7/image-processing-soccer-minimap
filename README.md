@@ -5,7 +5,23 @@ from a single broadcast soccer video. COM0418 Image Processing term project (202
 
 **Team:** Barış Bağbekleyen · Mert Eser
 
-> Work in progress. Colab notebooks, results tables and usage instructions will be added here.
+> Work in progress.
+
+## Notebooks (Google Colab)
+
+| Notebook | Content |
+|---|---|
+| [01_calibration_M1](notebooks/01_calibration_M1.ipynb) [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Akiren7/image-processing-soccer-minimap/blob/main/notebooks/01_calibration_M1.ipynb) | Classical calibration, part 1: HSV pitch segmentation, top-hat line enhancement, Canny, probabilistic Hough; evaluation against annotated pitch lines |
+
+Each notebook runs with `Runtime → Run all` in a fresh Colab runtime and downloads the data it needs.
+
+## Data
+
+[SoccerNet Game State Reconstruction](https://huggingface.co/datasets/SoccerNet/SN-GSR-2025) (public, GPL-3.0):
+broadcast clips with player boxes, team labels, ground-truth pitch positions and annotated pitch lines.
+Only the needed files are read from the remote zips (`src/soccer_minimap/datasets/soccernet_gsr.py`), so no
+full download is required. The GSR pitch coordinates (origin at the centre spot) and line names are mapped to the
+project convention and verified with `scripts/check_gsr_convention.py`.
 
 ## Pitch model
 

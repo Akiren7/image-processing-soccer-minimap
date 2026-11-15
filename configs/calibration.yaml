@@ -16,3 +16,30 @@ keypoint_sets:
 homography:
   keypoint_set: all
   min_correspondences: 4   # fewer -> frame marked as failed, previous valid H reused
+
+# M1 - classical calibration. Initial values chosen by eye on validation frames;
+# to be tuned on the validation split only (never on test).
+m1:
+  process_width: 1280        # frames are resized to this width (1920x1080 -> 1280x720)
+  pitch_mask:
+    hsv_low: [30, 40, 20]    # OpenCV HSV: H in [0,180), S and V in [0,255]; low V keeps shadowed grass
+    hsv_high: [90, 255, 255]
+    open_ksize: 5            # px, removes small green specks outside the field
+    close_ksize: 25          # px, bridges white lines and small gaps
+    fill_mode: holes         # holes | hull
+  lines:
+    tophat_ksize: 15         # px, must be wider than a painted line (lines are ~3-8 px at 1280 px)
+    mask_erode: 15           # px, ignore the strip along the pitch boundary
+    hough_input: canny       # canny | tophat_binary
+    blur_ksize: 3
+    canny_low: 30
+    canny_high: 90
+    binary_thresh: null      # null = Otsu (only used when hough_input = tophat_binary)
+    hough_rho: 1             # px
+    hough_theta_deg: 0.5
+    hough_threshold: 40      # accumulator votes
+    min_line_length: 40      # px
+    max_line_gap: 10         # px
+
+eval:
+  line_tol_px: 5             # tolerance for line-detection precision / recall (at process_width)
