@@ -62,6 +62,16 @@ def test_roboflow_mapping_preserves_layout(tpl):
         np.testing.assert_array_equal(r_ours, r_theirs)
 
 
+def test_keypoint_sets_from_config(tpl):
+    sets = load_config("calibration")["keypoint_sets"]
+    sizes = {name: len(tpl.ids_by_kind(kinds)) for name, kinds in sets.items()}
+    assert sizes == {"all": 39, "no_virtual": 35, "strict": 31}
+    virtual = {tpl.keypoints[i].name for i in tpl.ids_by_kind(["on_line"])}
+    assert virtual == {"L_PA_FRONT_GA_T", "L_PA_FRONT_GA_B", "R_PA_FRONT_GA_T", "R_PA_FRONT_GA_B"}
+    with pytest.raises(ValueError):
+        tpl.ids_by_kind(["corner"])
+
+
 def test_homography_roundtrip():
     H = np.array([[0.9, 0.1, 5.0], [-0.05, 1.1, 2.0], [1e-4, 2e-4, 1.0]])
     pts = np.random.default_rng(0).uniform(0, 100, (50, 2))

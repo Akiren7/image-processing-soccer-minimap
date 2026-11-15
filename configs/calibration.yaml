@@ -1,0 +1,18 @@
+# Calibration (homography estimation) settings shared by M1 and M2.
+
+# Which keypoint kinds may be used as image <-> pitch correspondences.
+# Kinds are defined in src/soccer_minimap/pitch/template.py:
+#   intersection : two painted lines meet (sharp local feature)
+#   spot         : penalty / centre spot
+#   tangent      : extreme point of a circle or arc (position along the curve is vague)
+#   on_line      : point on a straight line with no local feature (Roboflow layout only)
+# The keypoint model always predicts all 39 points; this setting only decides which of
+# them enter the homography. Comparing the sets is an ablation in the evaluation.
+keypoint_sets:
+  all: [intersection, spot, tangent, on_line]   # 39 points
+  no_virtual: [intersection, spot, tangent]     # 35 points
+  strict: [intersection, spot]                  # 31 points
+
+homography:
+  keypoint_set: all
+  min_correspondences: 4   # fewer -> frame marked as failed, previous valid H reused

@@ -207,6 +207,15 @@ class PitchTemplate:
     def keypoint_id(self, name: str) -> int:
         return self._name_to_id[name]
 
+    def ids_by_kind(self, kinds) -> list[int]:
+        """Ids of the keypoints whose kind is in `kinds` (e.g. a set from
+        configs/calibration.yaml -> keypoint_sets)."""
+        kinds = set(kinds)
+        unknown = kinds - {"intersection", "spot", "tangent", "on_line"}
+        if unknown:
+            raise ValueError(f"unknown keypoint kind(s): {sorted(unknown)}")
+        return [k.id for k in self.keypoints if k.kind in kinds]
+
     def flip_index(self) -> list[int]:
         """Keypoint permutation for a horizontal image flip (x -> L - x).
 
