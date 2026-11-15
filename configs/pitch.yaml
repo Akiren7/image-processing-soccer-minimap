@@ -1,0 +1,23 @@
+# Pitch model and minimap rendering.
+# Internal convention (used everywhere in the code):
+#   H maps image (px) -> pitch (m); origin = top-left corner of the pitch,
+#   x along the length in [0, 105], y along the width in [0, 68], y pointing down.
+
+dimensions:             # IFAB Laws of the Game, metres
+  length: 105.0
+  width: 68.0
+  penalty_area_depth: 16.5
+  penalty_area_width: 40.32
+  goal_area_depth: 5.5
+  goal_area_width: 18.32
+  centre_circle_radius: 9.15
+  penalty_spot_distance: 11.0
+  penalty_arc_radius: 9.15
+
+minimap:
+  scale_px_per_m: 8      # 105 m -> 840 px
+  margin_m: 4.0          # grass border around the touchlines
+  line_thickness: 2
+  grass_bgr: [60, 140, 60]
+  line_bgr: [255, 255, 255]
+  keypoint_bgr: [0, 0, 255]

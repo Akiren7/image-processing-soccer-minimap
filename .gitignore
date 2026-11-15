@@ -1,0 +1,40 @@
+# Data, weights and large media never enter the repo (dataset licences, size)
+data/
+weights/
+*.pt
+*.onnx
+*.engine
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.zip
+*.tar
+*.tar.gz
+
+# Results: keep tables and figures, ignore debug dumps and videos
+results/debug/
+results/videos/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+build/
+dist/
+
+# Notebooks / IDE
+.ipynb_checkpoints/
+.vscode/
+.idea/
+
+# Ultralytics / experiment tracking
+runs/
+wandb/
+
+# Secrets
+.env
+*.key

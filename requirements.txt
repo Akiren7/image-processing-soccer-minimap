@@ -1,0 +1,26 @@
+# Full project dependencies.
+# torch / torchvision are intentionally NOT listed: Google Colab ships a CUDA
+# build that must not be overwritten. Locally, install torch first from
+# https://pytorch.org (pick the CUDA or CPU wheel), then `pip install -r requirements.txt`.
+#
+# Lower bounds for now; exact pins will be written after the first successful
+# fresh-Colab "Run all" (pip freeze diff), so local and Colab stay identical.
+
+-e .
+
+numpy>=1.24
+opencv-python>=4.8
+scipy>=1.10
+scikit-learn>=1.3
+matplotlib>=3.7
+pandas>=2.0
+pyyaml>=6.0
+tqdm>=4.65
+gdown>=5.0          # public Drive links (instructor cannot use our mounted Drive)
+
+ultralytics>=8.3    # YOLO detection + pose (pitch keypoints)
+supervision>=0.25   # annotation utilities, ByteTrack
+umap-learn>=0.5     # T2 team assignment
+transformers>=4.45  # SigLIP image embeddings (T2)
+
+pytest>=7
