@@ -17,6 +17,7 @@ pandas>=2.0
 pyyaml>=6.0
 tqdm>=4.65
 gdown>=5.0          # public Drive links (instructor cannot use our mounted Drive)
+remotezip>=0.12     # read single files out of the remote SoccerNet zips (HTTP range requests)
 
 ultralytics>=8.3    # YOLO detection + pose (pitch keypoints)
 supervision>=0.25   # annotation utilities, ByteTrack

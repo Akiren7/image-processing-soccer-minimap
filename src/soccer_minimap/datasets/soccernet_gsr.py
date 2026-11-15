@@ -1,0 +1,194 @@
+"""SoccerNet Game State Reconstruction (SN-GSR-2025) loader.
+
+The dataset is public on Hugging Face (no NDA): SoccerNet/SN-GSR-2025, licence GPL-3.0.
+Each split is one large zip (train 9.8 GB, valid 11.2 GB, test 8.9 GB) containing
+30-second clips:
+
+    SNGS-XXX/Labels-GameState.json
+    SNGS-XXX/img1/000001.jpg ... 000750.jpg      (1920x1080, 25 fps)
+
+Hugging Face serves byte ranges, so `download_sequence` reads only the requested
+files out of the remote zip (remotezip) instead of downloading the whole split.
+
+Per frame the labels contain
+  * objects: player / goalkeeper / referee / ball / other, with image box,
+    team side ("left" / "right"), jersey number and the ground-truth position on the
+    pitch (`bbox_pitch`, metres);
+  * pitch: hand-annotated painted lines as polylines in normalised image coordinates.
+
+GSR pitch coordinates have their origin at the centre spot (x along the length,
+y along the width, +y towards the near/bottom touchline). `gsr_to_pitch` converts
+them to the project convention (origin top-left corner). The conversion and the line
+name mapping below are verified by scripts/check_gsr_convention.py.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from ..config import REPO_ROOT
+from ..io import imread
+
+HF_REPO = "SoccerNet/SN-GSR-2025"
+DEFAULT_ROOT = REPO_ROOT / "data" / "soccernet_gsr"
+PITCH_LENGTH, PITCH_WIDTH = 105.0, 68.0
+
+# GSR line name -> our template element name (pitch/template.py).
+# Goal posts and crossbars are not on the ground plane and have no template element.
+GSR_LINE_TO_TEMPLATE = {
+    "Side line top": "touchline_T",
+    "Side line bottom": "touchline_B",
+    "Side line left": "goal_line_L",
+    "Side line right": "goal_line_R",
+    "Middle line": "halfway_line",
+    "Big rect. left top": "L_penalty_area_side_T",
+    "Big rect. left main": "L_penalty_area_front",
+    "Big rect. left bottom": "L_penalty_area_side_B",
+    "Big rect. right top": "R_penalty_area_side_T",
+    "Big rect. right main": "R_penalty_area_front",
+    "Big rect. right bottom": "R_penalty_area_side_B",
+    "Small rect. left top": "L_goal_area_side_T",
+    "Small rect. left main": "L_goal_area_front",
+    "Small rect. left bottom": "L_goal_area_side_B",
+    "Small rect. right top": "R_goal_area_side_T",
+    "Small rect. right main": "R_goal_area_front",
+    "Small rect. right bottom": "R_goal_area_side_B",
+    "Circle central": "centre_circle",
+    "Circle left": "L_penalty_arc",
+    "Circle right": "R_penalty_arc",
+}
+
+
+def zip_url(split: str) -> str:
+    return f"https://huggingface.co/datasets/{HF_REPO}/resolve/main/{split}.zip"
+
+
+def gsr_to_pitch(xy) -> np.ndarray:
+    """GSR pitch coordinates (origin centre spot) -> project convention (origin top-left)."""
+    xy = np.asarray(xy, float)
+    return xy + np.array([PITCH_LENGTH / 2, PITCH_WIDTH / 2])
+
+
+# --------------------------------------------------------------------------- download
+def list_sequences(split: str = "valid") -> list[str]:
+    from remotezip import RemoteZip
+
+    with RemoteZip(zip_url(split)) as z:
+        return sorted({n.split("/")[0] for n in z.namelist() if n.startswith("SNGS-")})
+
+
+def download_sequence(seq: str, split: str = "valid", root: str | Path = DEFAULT_ROOT,
+                      frame_step: int = 1, max_frames: int | None = None,
+                      frames: list[int] | None = None, verbose: bool = True) -> Path:
+    """Fetch the labels and a subset of frames of one clip from the remote zip.
+
+    Frames 1, 1+step, 1+2*step, ... (1-based, as in the file names) are fetched, or
+    exactly `frames` if given. Files already on disk are skipped, so the call is
+    cheap to repeat. Returns the local sequence directory.
+    """
+    from remotezip import RemoteZip
+
+    seq_dir = Path(root) / split / seq
+    (seq_dir / "img1").mkdir(parents=True, exist_ok=True)
+    with RemoteZip(zip_url(split)) as z:
+        labels = seq_dir / "Labels-GameState.json"
+        if not labels.exists():
+            labels.write_bytes(z.read(f"{seq}/Labels-GameState.json"))
+        n_total = json.loads(labels.read_text(encoding="utf-8"))["info"]["seq_length"]
+        wanted = frames if frames is not None else list(range(1, int(n_total) + 1, frame_step))
+        if max_frames is not None:
+            wanted = wanted[:max_frames]
+        todo = [f for f in wanted if not (seq_dir / "img1" / f"{f:06d}.jpg").exists()]
+        iterator = todo
+        if verbose and todo:
+            try:
+                from tqdm.auto import tqdm
+                iterator = tqdm(todo, desc=f"{split}/{seq}", unit="frame")
+            except ImportError:
+                pass
+        for f in iterator:
+            (seq_dir / "img1" / f"{f:06d}.jpg").write_bytes(z.read(f"{seq}/img1/{f:06d}.jpg"))
+    if verbose:
+        try:
+            shown = seq_dir.resolve().relative_to(REPO_ROOT).as_posix()
+        except ValueError:
+            shown = str(seq_dir)
+        print(f"{shown}: {len(wanted)} frames ({len(todo)} downloaded now)")
+    return seq_dir
+
+
+# ----------------------------------------------------------------------------- parsing
+@dataclass
+class GSRObject:
+    track_id: int
+    role: str                      # player / goalkeeper / referee / ball / other
+    team: str | None               # "left" / "right" (side the team attacks towards) or None
+    jersey: str | None
+    bbox: tuple[int, int, int, int]  # x, y, w, h in pixels
+    pitch_xy: np.ndarray | None    # ground-truth foot position, project convention (m)
+
+    @property
+    def foot_px(self) -> np.ndarray:
+        """Bottom-centre of the box: the image point that touches the ground."""
+        x, y, w, h = self.bbox
+        return np.array([x + w / 2, y + h], float)
+
+
+@dataclass
+class GSRFrame:
+    frame: int                     # 1-based frame number (file 000001.jpg is frame 1)
+    image_path: Path
+    width: int
+    height: int
+    objects: list[GSRObject] = field(default_factory=list)
+    lines: dict[str, np.ndarray] = field(default_factory=dict)  # name -> (N, 2) pixels
+
+
+class GSRSequence:
+    """One downloaded clip. Indexing returns only frames whose image is on disk."""
+
+    def __init__(self, seq_dir: str | Path):
+        self.dir = Path(seq_dir)
+        data = json.loads((self.dir / "Labels-GameState.json").read_text(encoding="utf-8"))
+        self.info = data["info"]
+        self.name = self.info["name"]
+        images = {im["image_id"]: im for im in data["images"]}
+        frames: dict[str, GSRFrame] = {}
+        for im in data["images"]:
+            n = int(Path(im["file_name"]).stem)
+            frames[im["image_id"]] = GSRFrame(n, self.dir / "img1" / im["file_name"], im["width"], im["height"])
+        for a in data["annotations"]:
+            fr = frames.get(a["image_id"])
+            if fr is None:
+                continue
+            if a["supercategory"] == "object":
+                bp = a.get("bbox_pitch")
+                pitch = None
+                if bp and bp.get("x_bottom_middle") is not None:
+                    pitch = gsr_to_pitch([bp["x_bottom_middle"], bp["y_bottom_middle"]])
+                b = a["bbox_image"]
+                attr = a.get("attributes") or {}
+                fr.objects.append(GSRObject(a["track_id"], attr.get("role"), attr.get("team"),
+                                            attr.get("jersey"), (b["x"], b["y"], b["w"], b["h"]), pitch))
+            elif a["supercategory"] == "pitch":
+                im = images[a["image_id"]]
+                scale = np.array([im["width"], im["height"]], float)
+                fr.lines = {name: np.array([[p["x"], p["y"]] for p in pts], float) * scale
+                            for name, pts in a["lines"].items()}
+        self._all = sorted(frames.values(), key=lambda f: f.frame)
+        self.frames = [f for f in self._all if f.image_path.exists()]
+
+    def __len__(self) -> int:
+        return len(self.frames)
+
+    def __getitem__(self, i: int) -> GSRFrame:
+        return self.frames[i]
+
+    def image(self, i: int) -> np.ndarray:
+        return imread(self.frames[i].image_path)
+
+    def __repr__(self) -> str:
+        return f"GSRSequence({self.name}, {len(self.frames)}/{len(self._all)} frames on disk)"
