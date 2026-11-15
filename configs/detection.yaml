@@ -1,0 +1,21 @@
+# Player / ball detection (Branch B).
+
+detector:
+  # Baseline: COCO-pretrained YOLO (classes "person" and "sports ball"; it cannot tell
+  # players, goalkeepers and referees apart). Fine-tuned football weights come later.
+  weights: yolo26s.pt        # downloaded into weights/ on first use
+  imgsz: 1280                # players are small in broadcast frames -> large input size
+  conf: 0.25
+  iou: 0.5                   # NMS IoU threshold
+  device: cpu                # "cpu" locally, 0 for the first GPU (Colab)
+  class_map:                 # model class name -> project label; other classes are dropped
+    person: person
+    sports ball: ball
+
+filter:
+  use_pitch_mask: true       # drop detections whose foot point is outside the pitch mask
+  mask_dilate_px: 25         # tolerance around the mask (players on the touchline)
+
+eval:
+  iou_match: 0.5             # a detection matches a ground-truth box if IoU >= this
+  gt_person_roles: [player, goalkeeper, referee]

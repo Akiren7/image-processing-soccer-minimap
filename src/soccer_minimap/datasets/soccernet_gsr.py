@@ -192,3 +192,24 @@ class GSRSequence:
 
     def __repr__(self) -> str:
         return f"GSRSequence({self.name}, {len(self.frames)}/{len(self._all)} frames on disk)"
+
+
+PEOPLE_ROLES = ("player", "goalkeeper", "referee")
+
+
+def fit_homography_from_players(frame: GSRFrame, ransac_thresh_m: float = 0.5, min_points: int = 6):
+    """'Oracle' homography (image px -> pitch m) fitted with RANSAC on the annotated
+    foot points and ground-truth pitch positions of the people in the frame.
+
+    Used as a stand-in for a ground-truth camera calibration: it isolates detection
+    errors from calibration errors. Returns (H or None, number of inliers)."""
+    import cv2
+
+    objs = [o for o in frame.objects if o.role in PEOPLE_ROLES and o.pitch_xy is not None
+            and -5 <= o.pitch_xy[0] <= PITCH_LENGTH + 5 and -5 <= o.pitch_xy[1] <= PITCH_WIDTH + 5]
+    if len(objs) < min_points:
+        return None, 0
+    src = np.array([o.foot_px for o in objs])
+    dst = np.array([o.pitch_xy for o in objs])
+    H, inl = cv2.findHomography(src, dst, cv2.RANSAC, ransac_thresh_m)
+    return H, (int(inl.sum()) if inl is not None else 0)
