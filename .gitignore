@@ -38,3 +38,6 @@ wandb/
 # Secrets
 .env
 *.key
+
+# Generated print files (regenerate with scripts/make_printable_pitch.py)
+results/print/

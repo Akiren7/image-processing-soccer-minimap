@@ -1,0 +1,25 @@
+# Tabletop demo: printed pitch on a table, viewed by a phone used as a webcam.
+#
+# The printed pitch is an exact scaled copy of the 105 x 68 m model, so the homography
+# (image px -> pitch m) does not depend on the print scale. The scale is only used to
+# convert between millimetres on paper and metres on the pitch:
+#   1 mm on paper = scale / 1000 m on the pitch   (1:200 -> 1 mm = 0.2 m)
+
+scale: 200                 # scale of the A2 demo print (1 : scale)
+
+print:
+  colors:
+    grass: "#2e8b3c"       # OpenCV HSV ~ (64, 170, 139): inside the pitch-mask hue band
+    line: "#ffffff"
+    text: "#000000"        # black text/ruler: no response in the white top-hat
+  presets:
+    A2:                    # demo print
+      paper_mm: [594, 420]
+      scale: 200           # pitch 525 x 340 mm
+      line_width_mm: 3.0   # real lines (12 cm) would be 0.6 mm at 1:200 -> invisible to a camera
+      margin_mm: 8         # unprinted paper border (printers cannot print to the edge)
+    A4:                    # home test print
+      paper_mm: [297, 210]
+      scale: 400           # pitch 262.5 x 170 mm
+      line_width_mm: 2.0
+      margin_mm: 8
