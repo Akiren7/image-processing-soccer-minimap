@@ -41,5 +41,23 @@ m1:
     min_line_length: 40      # px
     max_line_gap: 10         # px
 
+  matching:                  # part 2: segments -> homography
+    merge_angle_deg: 2.0     # segments closer than this in angle ...
+    merge_dist_px: 6         # ... and this in distance belong to the same painted line
+    min_line_length_px: 60   # total segment length for a line candidate
+    max_lines: 9             # longest line candidates used for hypotheses
+    vanishing_min_dist: 0.4  # two pitch-parallel lines must meet farther than 0.4 x image diagonal
+    intersection_margin: 0.5 # intersections up to 50 % outside the image are allowed
+    sample_step_m: 1.0       # template sampling for scoring
+    score_on: segments       # segments (Hough segments) | edges (all Canny edges)
+    match_tol_px: 4          # a projected template point "matches" if an edge is this close
+    unmatched_penalty: 1.0   # penalty per projected template cell on the pitch without evidence
+    label_tol_m: 2.0         # line labelling tolerance during refinement
+    ransac_m: 1.0            # RANSAC threshold (pitch metres) for the refined homography
+    refine_top_n: 10         # refine the best N hypotheses, then pick the best refined one
+    explain_tol_m: 1.0       # evidence pixel is explained if it maps within this distance of a template line
+    evidence_points: 300     # evidence pixels sampled for the backward term
+    min_score: 30            # score in [0, 100]; below this the frame counts as a calibration failure
+
 eval:
   line_tol_px: 5             # tolerance for line-detection precision / recall (at process_width)

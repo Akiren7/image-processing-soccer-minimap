@@ -197,6 +197,53 @@ class GSRSequence:
 PEOPLE_ROLES = ("player", "goalkeeper", "referee")
 
 
+def homography_from_annotated_lines(frame: GSRFrame, template=None, margin: float = 0.5):
+    """Ground-truth-like homography (image px -> pitch m) from the hand-annotated pitch
+    lines: each annotated straight line is fitted, labelled with its template line, and
+    all x-line / y-line intersections are used as correspondences.
+    Returns (H or None, number of correspondences). Needs >= 2 x-lines and >= 2 y-lines,
+    so very close views often have no line-based homography."""
+    from ..calibration.homography import fit_line, homography_from_labeled_lines, template_axis_lines
+    from ..pitch.template import PitchTemplate
+
+    axis = template_axis_lines(template or PitchTemplate())
+    labeled = []
+    for name, pts in frame.lines.items():
+        t = GSR_LINE_TO_TEMPLATE.get(name)
+        if t in axis and len(pts) >= 2:
+            labeled.append((fit_line(pts), *axis[t]))
+    return homography_from_labeled_lines(labeled, (frame.width, frame.height), margin)
+
+
+def gt_homography(frame: GSRFrame, template=None, max_rms_m: float = 0.5, min_points: int = 8):
+    """Reference homography for evaluation and for generating keypoint labels.
+
+    1. initialise from the annotated line intersections (or, if there are too few lines,
+       from the players' annotated foot points / pitch positions);
+    2. refine with *all* annotated points - straight lines and circles - by minimising
+       their distance to the template elements (robust least squares, metres);
+    3. accept only if the rms residual is below `max_rms_m`.
+    Returns (H or None, rms in m, source: "lines" / "players" / None)."""
+    from ..calibration.homography import refine_homography
+    from ..pitch.template import PitchTemplate
+
+    template = template or PitchTemplate()
+    elems = {e.name: e for e in template.elements}
+    groups = [(pts, elems[GSR_LINE_TO_TEMPLATE[n]]) for n, pts in frame.lines.items()
+              if n in GSR_LINE_TO_TEMPLATE and len(pts) >= 2]
+    if sum(len(p) for p, _ in groups) < min_points or len(groups) < 3:
+        return None, float("nan"), None
+    H0, _ = homography_from_annotated_lines(frame, template)
+    source = "lines"
+    if H0 is None:
+        H0, _ = fit_homography_from_players(frame)
+        source = "players"
+    if H0 is None:
+        return None, float("nan"), None
+    H, rms = refine_homography(H0, groups)
+    return (H, rms, source) if rms <= max_rms_m else (None, rms, source)
+
+
 def fit_homography_from_players(frame: GSRFrame, ransac_thresh_m: float = 0.5, min_points: int = 6):
     """'Oracle' homography (image px -> pitch m) fitted with RANSAC on the annotated
     foot points and ground-truth pitch positions of the people in the frame.
