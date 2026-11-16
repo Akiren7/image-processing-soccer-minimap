@@ -98,6 +98,59 @@ def refine_homography(H0: np.ndarray, groups, loss: str = "soft_l1", f_scale_m: 
     return H, float(np.sqrt(np.mean(r ** 2)))
 
 
+def camera_from_homographies(G: np.ndarray, img_size, ref_pitch: np.ndarray | None = None):
+    """Camera implied by pitch -> image homographies, assuming zero skew, square pixels and
+    the principal point at the image centre (Zhang 2000; Hartley & Zisserman 2004, 8.8).
+
+    G = K [r1 r2 t] up to scale: r1 and r2 must be orthogonal and of equal length, which
+    gives two estimates of the focal length f. With f, [r1 r2 t] and the camera centre
+    C = -R^T t follow. Pitch axes: x along the length, y across (pointing to the camera
+    side for a broadcast view), z = x cross y, so a camera *above* the pitch has C_z < 0.
+
+    G: (n, 3, 3) or (3, 3). ref_pitch: (n, 3) homogeneous pitch points known to be
+    visible (fixes the sign of the homography). Returns (f (n,), C (n, 3)); NaN where no
+    positive focal length exists."""
+    G = np.asarray(G, float)
+    single = G.ndim == 2
+    G = G[None] if single else G
+    w, h = img_size
+    T = np.array([[1, 0, -w / 2], [0, 1, -h / 2], [0, 0, 1.0]])
+    A = T @ G
+    a, b = A[:, :, 0], A[:, :, 1]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        f2a = -(a[:, 0] * b[:, 0] + a[:, 1] * b[:, 1]) / (a[:, 2] * b[:, 2])
+        f2b = -(a[:, 0] ** 2 + a[:, 1] ** 2 - b[:, 0] ** 2 - b[:, 1] ** 2) / (a[:, 2] ** 2 - b[:, 2] ** 2)
+        # the two estimates disagree when one constraint is ill-conditioned (e.g. a view
+        # straight along a line family): geometric mean if both are valid, else the valid one
+        f2 = np.where((f2a > 0) & (f2b > 0), np.sqrt(np.abs(f2a * f2b)),
+                      np.where(f2a > 0, f2a, np.where(f2b > 0, f2b, np.nan)))
+        f = np.sqrt(f2)
+        M = A / np.stack([f, f, np.ones_like(f)], 1)[:, :, None]
+        lam = 2.0 / (np.linalg.norm(M[:, :, 0], axis=1) + np.linalg.norm(M[:, :, 1], axis=1))
+    M = M * lam[:, None, None]
+    if ref_pitch is None:
+        ref_pitch = np.tile([52.5, 34.0, 1.0], (len(G), 1))
+    depth = np.einsum("nj,nj->n", M[:, 2], np.asarray(ref_pitch, float).reshape(-1, 3))
+    M = M * np.where(depth < 0, -1.0, 1.0)[:, None, None]      # visible point in front of the camera
+    r1, r2, t = M[:, :, 0], M[:, :, 1], M[:, :, 2]
+    R = np.stack([r1, r2, np.cross(r1, r2)], axis=2)
+    C = -np.einsum("nji,nj->ni", R, t)
+    return (f[0], C[0]) if single else (f, C)
+
+
+def plausible_camera(G: np.ndarray, img_size, ref_pitch, cfg: dict) -> np.ndarray:
+    """Boolean mask: hypotheses whose implied camera is a plausible broadcast camera -
+    elevated (height in [min_height_m, max_height_m]) and on the near side of the pitch
+    (C_y >= min_y_m, C_x within x_range_m). Wrong line assignments typically put the camera
+    inside the pitch, under the ground or hundreds of metres away."""
+    f, C = camera_from_homographies(G, img_size, ref_pitch)
+    height = -C[:, 2]
+    ok = np.isfinite(f) & np.isfinite(C).all(1)
+    ok &= (height >= cfg["min_height_m"]) & (height <= cfg["max_height_m"]) & (C[:, 1] >= cfg["min_y_m"])
+    ok &= (C[:, 0] >= cfg["x_range_m"][0]) & (C[:, 0] <= cfg["x_range_m"][1])
+    return ok
+
+
 def homography_from_labeled_lines(labeled, img_size, margin: float = 0.5, ransac_m: float | None = None):
     """H (image px -> pitch m) from labelled lines. Needs at least two distinct x-lines
     and two distinct y-lines (otherwise the points are collinear). Returns (H or None, n)."""

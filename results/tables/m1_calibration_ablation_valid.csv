@@ -1,0 +1,5 @@
+configuration,frames,completeness,success_2m,wrong_5m_of_accepted,grid_err_median,player_err_median,ms_per_frame
+full M1,90.0,0.933,0.857,0.012,0.513,0.581,626.799
+without centre circle,90.0,0.644,0.512,0.161,0.638,0.801,904.956
+without camera filter,90.0,0.944,0.75,0.136,0.618,0.654,2753.502
+Hough threshold 80 (instead of 40),90.0,0.878,0.738,0.027,0.58,0.67,826.337

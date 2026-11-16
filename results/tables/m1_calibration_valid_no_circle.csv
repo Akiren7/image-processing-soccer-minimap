@@ -1,0 +1,5 @@
+clip,frames,completeness,success_2m,wrong_5m_of_accepted,player_err_mean,player_err_median,grid_err_mean,grid_err_median,ref_player_err,ms_per_frame
+SNGS-022,30.0,0.333,0.333,0.1,5.874,0.801,5.297,0.689,0.423,631.213
+SNGS-040,30.0,0.8,0.6,0.25,10.497,0.707,9.22,0.314,0.636,1227.472
+SNGS-087,30.0,0.8,0.593,0.091,6.672,0.874,7.096,0.741,0.573,856.184
+mean over clips,30.0,0.644,0.509,0.147,7.681,0.794,7.205,0.581,0.544,904.956

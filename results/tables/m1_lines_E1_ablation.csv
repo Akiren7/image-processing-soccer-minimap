@@ -1,5 +1,5 @@
 configuration,precision,recall,f1,segments,ms/frame
-full: mask + top-hat + Canny + Hough,0.833 ± 0.034,0.840 ± 0.069,0.832 ± 0.039,60.4,31.7
-without pitch mask,0.082 ± 0.045,0.860 ± 0.057,0.144 ± 0.071,1089.9,83.0
-without top-hat (Canny on grayscale),0.748 ± 0.088,0.861 ± 0.026,0.794 ± 0.043,69.7,25.6
-binarised top-hat (Otsu) instead of Canny,0.647 ± 0.173,0.687 ± 0.210,0.640 ± 0.201,169.0,39.3
+full: mask + top-hat + Canny + Hough,0.833 ± 0.034,0.840 ± 0.069,0.832 ± 0.039,60.4,25.0
+without pitch mask,0.082 ± 0.045,0.860 ± 0.057,0.144 ± 0.071,1089.9,70.5
+without top-hat (Canny on grayscale),0.748 ± 0.088,0.861 ± 0.026,0.794 ± 0.043,69.7,23.0
+binarised top-hat (Otsu) instead of Canny,0.647 ± 0.173,0.687 ± 0.210,0.640 ± 0.201,169.0,33.7
