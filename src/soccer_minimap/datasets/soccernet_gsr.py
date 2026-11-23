@@ -150,9 +150,12 @@ class GSRFrame:
 class GSRSequence:
     """One downloaded clip. Indexing returns only frames whose image is on disk."""
 
-    def __init__(self, seq_dir: str | Path):
+    def __init__(self, seq_dir: str | Path, data: dict | None = None):
+        """`data` is the parsed Labels-GameState.json; read from `seq_dir` if not given
+        (passing it lets labels be parsed straight out of a zip, without images on disk)."""
         self.dir = Path(seq_dir)
-        data = json.loads((self.dir / "Labels-GameState.json").read_text(encoding="utf-8"))
+        if data is None:
+            data = json.loads((self.dir / "Labels-GameState.json").read_text(encoding="utf-8"))
         self.info = data["info"]
         self.name = self.info["name"]
         images = {im["image_id"]: im for im in data["images"]}
@@ -180,6 +183,11 @@ class GSRSequence:
                             for name, pts in a["lines"].items()}
         self._all = sorted(frames.values(), key=lambda f: f.frame)
         self.frames = [f for f in self._all if f.image_path.exists()]
+
+    @property
+    def all_frames(self) -> list[GSRFrame]:
+        """Every labelled frame of the clip, whether or not its image is on disk."""
+        return self._all
 
     def __len__(self) -> int:
         return len(self.frames)

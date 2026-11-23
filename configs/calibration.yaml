@@ -92,5 +92,14 @@ m1:
       centre_t_range: [0.25, 0.5]   # image of the circle centre sampled on the chord (far -> near)
       centre_samples: 11
 
+# M2 - learned calibration: a YOLO-pose model predicts the 39 template keypoints
+# (trained in notebooks/02b_train_keypoints.ipynb; training settings in configs/training.yaml).
+m2:
+  imgsz: 960                 # inference size (same as training)
+  box_conf: 0.25             # minimum confidence of the "pitch" instance
+  kp_conf: 0.5               # keypoints below this confidence are ignored
+  ransac_thresh_m: 1.0       # RANSAC threshold on the pitch (image -> pitch reprojection, metres)
+  min_spread_m2: 50          # inliers must span at least this pitch area (rejects collinear / degenerate sets)
+
 eval:
   line_tol_px: 5             # tolerance for line-detection precision / recall (at process_width)

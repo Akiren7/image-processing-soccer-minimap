@@ -1,0 +1,35 @@
+# Dataset export and training settings for the two training notebooks:
+#   notebooks/03b_train_detector.ipynb   (player / goalkeeper / referee / ball detector)
+#   notebooks/02b_train_keypoints.ipynb  (M2: 39 pitch keypoints, YOLO-pose)
+# Both are trained on SoccerNet-GSR train; model selection on a subset of valid;
+# final numbers on test only (never used here).
+
+data:
+  train_frame_step: 10       # every 10th frame of each of the 57 train clips (0.4 s apart) -> ~4.3k frames
+  val_frame_step: 50         # validation frames used for model selection ...
+  val_clip_stride: 2         # ... from every 2nd valid clip (~29 clips x 15 frames)
+  store_long_side: 1280      # frames are stored resized (1920x1080 -> 1280x720)
+  jpeg_quality: 90
+  pose_max_rms_m: 0.5        # keypoint labels only from frames whose reference H fits the annotated lines this well
+
+detector:
+  name: detector_gsr
+  model: yolo26s.pt          # COCO-pretrained start (the same model as the off-the-shelf baseline)
+  imgsz: 1280                # the ball is ~10-17 px at 1920 wide: keep the resolution high
+  batch: 8                   # fits a 16 GB T4 at 1280
+  epochs: 40                 # upper bound; `time_hours` usually ends training first
+  time_hours: 3.0            # Ultralytics stops at this budget and fits the LR schedule to it
+  patience: 10
+  extra: {}                  # any other Ultralytics train() arguments
+
+keypoints:
+  name: keypoints_gsr
+  model: yolo26s-pose.pt
+  imgsz: 960
+  batch: 16
+  epochs: 80
+  time_hours: 2.0
+  patience: 15
+  extra:
+    mosaic: 0.0              # the "object" is the whole pitch: mosaic tiles would cut it into pieces
+    fliplr: 0.5              # uses flip_idx (left <-> right keypoints) from data.yaml
