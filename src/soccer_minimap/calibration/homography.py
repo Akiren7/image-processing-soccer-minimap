@@ -127,7 +127,7 @@ def camera_from_homographies(G: np.ndarray, img_size, ref_pitch: np.ndarray | No
         f = np.sqrt(f2)
         M = A / np.stack([f, f, np.ones_like(f)], 1)[:, :, None]
         lam = 2.0 / (np.linalg.norm(M[:, :, 0], axis=1) + np.linalg.norm(M[:, :, 1], axis=1))
-    M = M * lam[:, None, None]
+        M = M * lam[:, None, None]                     # NaN rows (no valid focal length) stay NaN
     if ref_pitch is None:
         ref_pitch = np.tile([52.5, 34.0, 1.0], (len(G), 1))
     depth = np.einsum("nj,nj->n", M[:, 2], np.asarray(ref_pitch, float).reshape(-1, 3))

@@ -21,26 +21,12 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from soccer_minimap.calibration import classical_hough as ch
-from soccer_minimap.calibration import pitch_mask as pm
-from soccer_minimap.calibration.line_matching import estimate_homography
+from soccer_minimap.calibration.m1 import run_m1
 from soccer_minimap.config import REPO_ROOT, load_config
 from soccer_minimap.datasets.soccernet_gsr import DEFAULT_ROOT, GSRSequence, gt_homography
 from soccer_minimap.eval.calibration_metrics import grid_error, player_error, summarize, sweep
 from soccer_minimap.io import imwrite
 from soccer_minimap.pitch import PitchTemplate, overlay_template_on_image
-
-
-def run_m1(img, cfg, tpl):
-    small, s = ch.resize_to_width(img, cfg["process_width"])
-    mask = pm.pitch_mask(small, cfg["pitch_mask"])
-    segs, steps = ch.detect_line_segments(small, mask, cfg["lines"], return_steps=True)
-    res = estimate_homography(segs, steps["binary"], mask, cfg["matching"], tpl)
-    S = np.diag([s, s, 1.0])                              # processing resolution -> full resolution
-    for k in ("H", "H_best"):
-        if res[k] is not None:
-            res[k] = res[k] @ S
-    return res
 
 
 def main() -> None:

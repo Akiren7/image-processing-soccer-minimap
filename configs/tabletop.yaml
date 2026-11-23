@@ -23,3 +23,17 @@ print:
       scale: 400           # pitch 262.5 x 170 mm
       line_width_mm: 2.0
       margin_mm: 8
+
+# M1 on photos of the printed pitch: overrides of the `m1` section of configs/calibration.yaml.
+m1:
+  matching:
+    camera_prior:
+      # The broadcast prior (camera 5-50 m high, on the near side) does not fit a phone 20-60 cm
+      # above the paper: at 1:400 that is 80-240 "pitch metres". The whole printed pitch is
+      # symmetric, so the prior is still needed to choose between the four mirror/rotation
+      # hypotheses that explain the lines equally well.
+      enabled: true
+      min_height_m: 10.0             # camera above the paper (rejects mirrored hypotheses)
+      max_height_m: 5000.0
+      min_y_m: 34.0                  # camera on the y = 68 side (the long side with the ruler):
+      x_range_m: [-1000.0, 1105.0]   #   removes the 180-degree ambiguity; any x is fine
