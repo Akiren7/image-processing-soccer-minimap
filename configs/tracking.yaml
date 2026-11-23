@@ -1,0 +1,13 @@
+# Ball tracking on broadcast video (src/soccer_minimap/tracking/ball.py).
+ball:
+  init_conf: 0.3            # a track (re)starts at a detection at least this confident
+  gate_px: 40               # base search radius around the Kalman prediction (grows with its uncertainty)
+  max_gap: 10               # frames (0.4 s at 25 fps) bridged without a detection; longer -> track lost
+  kalman_q: 4.0             # process noise (ball accelerates: kicks, bounces)
+  kalman_r: 4.0             # measurement noise (px^2)
+  # on the ground or in the air?
+  air_speed_mps: 30         # smoothed projected speed above this = flight (fastest ground passes ~25-30 m/s)
+  speed_half_window: 2      # speed from the displacement over +-2 frames
+  touch_radius_m: 1.5       # ball this close to a player's foot point counts as on the ground
+  pad_frames: 2             # a flight is widened by this many frames on both sides
+  merge_gap_frames: 30      # fast pieces closer than this (no touch in between) are one flight (lob apex)
