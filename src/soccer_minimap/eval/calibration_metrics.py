@@ -71,3 +71,24 @@ def sweep(df: pd.DataFrame, thresholds=range(0, 100, 5)) -> pd.DataFrame:
     cols = ["completeness", "success_2m", "wrong_5m_of_accepted", "grid_err_mean", "grid_err_median",
             "player_err_mean", "player_err_median"]
     return pd.DataFrame([{"min_score": t, **summarize(df, t, by=None).iloc[0][cols].to_dict()} for t in thresholds])
+
+
+_PITCH_CELLS = np.array([(x + 0.5, y + 0.5) for x in range(105) for y in range(68)], float)
+
+
+def visible_fraction(H_ref, w: int, h: int) -> float:
+    """Share of the pitch area (1 m cells) that the reference homography shows inside the image.
+    Used to group frames into view types (close / medium / wide)."""
+    if H_ref is None:
+        return np.nan
+    ref_pitch = apply_homography(H_ref, np.array([[w / 2, h - 1.0]]))[0]
+    px, ok = apply_homography(np.linalg.inv(H_ref), _PITCH_CELLS, return_valid=True, ref=ref_pitch)
+    ok &= (px[:, 0] >= 0) & (px[:, 0] < w) & (px[:, 1] >= 0) & (px[:, 1] < h)
+    return float(ok.mean())
+
+
+def view_type(fraction: float, thresholds=(0.12, 0.30)) -> str:
+    """close < thresholds[0] <= medium < thresholds[1] <= wide (configs/calibration.yaml eval)."""
+    if not np.isfinite(fraction):
+        return "unknown"
+    return "close" if fraction < thresholds[0] else ("medium" if fraction < thresholds[1] else "wide")

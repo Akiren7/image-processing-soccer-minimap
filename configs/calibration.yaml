@@ -101,5 +101,18 @@ m2:
   ransac_thresh_m: 1.0       # RANSAC threshold on the pitch (image -> pitch reprojection, metres)
   min_spread_m2: 50          # inliers must span at least this pitch area (rejects collinear / degenerate sets)
 
+# Temporal smoothing of per-frame homographies (hypothesis H2), calibration/smoothing.py.
+# A homography is represented by the pitch positions of four fixed image points (lower frame).
+smoothing:
+  alpha: 0.5                 # EMA weight of the new frame
+  beta: 0.2                  # velocity update (alpha-beta filter; 0 = plain EMA, lags behind a pan)
+  hold_decay: 0.8            # while holding, the velocity shrinks by this factor per frame
+  jump_m: 8.0                # a new H moving the anchors more than this (mean, m) is an outlier ...
+  reset_after: 2             # ... unless this many consecutive new H agree with each other (camera cut, wrong start)
+  max_hold: 50               # frames the last homography is reused when calibration fails (2 s)
+  confirm_start: true        # start only from two consecutive homographies that agree (no wrong first frame)
+  anchors: {top: 0.55, bottom: 0.95, left: 0.1, right: 0.9}   # fractions of the image size
+
 eval:
   line_tol_px: 5             # tolerance for line-detection precision / recall (at process_width)
+  view_type_thresholds: [0.12, 0.30]   # visible share of the pitch: close < 0.12 <= medium < 0.30 <= wide

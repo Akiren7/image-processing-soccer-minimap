@@ -82,13 +82,18 @@ def list_sequences(split: str = "valid") -> list[str]:
 
 def download_sequence(seq: str, split: str = "valid", root: str | Path = DEFAULT_ROOT,
                       frame_step: int = 1, max_frames: int | None = None,
-                      frames: list[int] | None = None, verbose: bool = True) -> Path:
+                      frames: list[int] | None = None, verbose: bool = True, workers: int = 8) -> Path:
     """Fetch the labels and a subset of frames of one clip from the remote zip.
 
     Frames 1, 1+step, 1+2*step, ... (1-based, as in the file names) are fetched, or
     exactly `frames` if given. Files already on disk are skipped, so the call is
-    cheap to repeat. Returns the local sequence directory.
+    cheap to repeat. A single remote read takes ~2 s (latency, not bandwidth), so frames
+    are fetched by `workers` threads, each with its own connection. Returns the local
+    sequence directory.
     """
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
     from remotezip import RemoteZip
 
     seq_dir = Path(root) / split / seq
@@ -102,15 +107,33 @@ def download_sequence(seq: str, split: str = "valid", root: str | Path = DEFAULT
         if max_frames is not None:
             wanted = wanted[:max_frames]
         todo = [f for f in wanted if not (seq_dir / "img1" / f"{f:06d}.jpg").exists()]
-        iterator = todo
+        local = threading.local()
+
+        def fetch(f: int) -> None:
+            zz = z if workers <= 1 else getattr(local, "z", None)
+            if zz is None:
+                zz = local.z = RemoteZip(zip_url(split))
+            tmp = seq_dir / "img1" / f"{f:06d}.jpg.part"     # written atomically: no half files
+            tmp.write_bytes(zz.read(f"{seq}/img1/{f:06d}.jpg"))
+            tmp.replace(seq_dir / "img1" / f"{f:06d}.jpg")
+
+        bar = None
         if verbose and todo:
             try:
                 from tqdm.auto import tqdm
-                iterator = tqdm(todo, desc=f"{split}/{seq}", unit="frame")
+                bar = tqdm(total=len(todo), desc=f"{split}/{seq}", unit="frame")
             except ImportError:
                 pass
-        for f in iterator:
-            (seq_dir / "img1" / f"{f:06d}.jpg").write_bytes(z.read(f"{seq}/img1/{f:06d}.jpg"))
+        if workers <= 1:
+            for f in todo:
+                fetch(f)
+                bar is not None and bar.update(1)
+        else:
+            with ThreadPoolExecutor(workers) as ex:
+                for _ in ex.map(fetch, todo):
+                    bar is not None and bar.update(1)
+        if bar is not None:
+            bar.close()
     if verbose:
         try:
             shown = seq_dir.resolve().relative_to(REPO_ROOT).as_posix()

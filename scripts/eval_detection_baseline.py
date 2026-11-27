@@ -110,9 +110,17 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--split", default="valid")
     ap.add_argument("--seqs", nargs="+", default=["SNGS-022", "SNGS-040", "SNGS-087"])
+    ap.add_argument("--weights", default=None,
+                    help="fine-tuned detector (classes player/goalkeeper/referee/ball); people classes are "
+                         "merged to 'person' so the numbers compare directly with the COCO baseline")
+    ap.add_argument("--tag", default=None, help="output name: results/tables/detection_<tag>_<split>.csv")
     args = ap.parse_args()
 
     det_cfg, m1_cfg = load_config("detection"), load_config("calibration")["m1"]
+    if args.weights:
+        det_cfg["detector"]["weights"] = args.weights
+        det_cfg["detector"]["class_map"] = {"player": "person", "goalkeeper": "person", "referee": "person",
+                                            "ball": "ball"}
     detector = YoloDetector.from_config(det_cfg)
     tpl = PitchTemplate()
     rows = []
@@ -128,7 +136,7 @@ def main() -> None:
             foot += r["foot_err"]
             oracle += r["oracle_res"]
             ms.append(r["ms"])
-            if i == len(seq) // 2:
+            if i == len(seq) // 2 and not args.weights:
                 imwrite(REPO_ROOT / "results" / "debug" / f"oracle_minimap_{s}.png", render(seq[i], img, r, tpl))
         raw, msk, ball = (prf(*acc[k]) for k in ("raw", "masked", "ball"))
         rows.append({"clip": s, "frames": len(seq), "gt_people": int(acc["masked"][2]),
@@ -141,7 +149,8 @@ def main() -> None:
     df = pd.DataFrame(rows)
     num = df.drop(columns=["clip"])
     summary = pd.concat([num.mean().round(3).astype(str) + " ± " + num.std().round(3).astype(str)])
-    out = REPO_ROOT / "results" / "tables" / f"detection_baseline_{args.split}.csv"
+    tag = args.tag or ("finetuned" if args.weights else "baseline")
+    out = REPO_ROOT / "results" / "tables" / f"detection_{tag}_{args.split}.csv"
     df.round(4).to_csv(out, index=False)
     pd.set_option("display.width", 200)
     print(df.round(3).to_string(index=False))

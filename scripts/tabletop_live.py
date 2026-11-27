@@ -1,0 +1,213 @@
+"""Live tabletop demo: phone camera (as a webcam) above the printed pitch, or a recorded video.
+
+1. Calibration: M1 in tabletop mode (configs/tabletop.yaml -> m1) on the first frames; the best
+   accepted homography is kept (the camera is fixed). Press c to calibrate again.
+2. Every frame: red / blue pawns and the orange ball by colour (src/soccer_minimap/live/tabletop.py),
+   positions on the minimap, a heatmap per team, distance per pawn and the ball speed.
+
+Keys: q quit · c recalibrate · r reset heatmaps / distances · t switch heatmap team · s screenshot ·
+      v start / stop recording
+Without a window (Colab, recorded video): --no-window --out results/videos/tabletop_out.mp4
+
+usage:
+  python scripts/tabletop_live.py --camera 0
+  python scripts/tabletop_live.py --video my_recording.mp4 --no-window --out results/videos/tabletop_out.mp4
+"""
+from __future__ import annotations
+
+import argparse
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from soccer_minimap.calibration.m1 import run_m1  # noqa: E402
+from soccer_minimap.config import REPO_ROOT, load_config  # noqa: E402
+from soccer_minimap.io import imwrite  # noqa: E402
+from soccer_minimap.live.tabletop import TabletopSession  # noqa: E402
+from soccer_minimap.photo_demo import m1_config  # noqa: E402
+from soccer_minimap.pitch import MinimapRenderer, PitchTemplate, overlay_template_on_image  # noqa: E402
+from soccer_minimap.projection.heatmap import render_heatmap  # noqa: E402
+
+PAWN_BGR = {"red": (40, 40, 220), "blue": (220, 110, 30)}
+BALL_BGR = (0, 140, 255)
+
+
+def open_source(args):
+    if args.video:
+        tmp = Path(tempfile.mkdtemp()) / ("in" + Path(args.video).suffix)    # ASCII path for VideoCapture
+        shutil.copy(args.video, tmp)
+        return cv2.VideoCapture(str(tmp)), True
+    cap = cv2.VideoCapture(args.camera, cv2.CAP_DSHOW) if sys.platform == "win32" else cv2.VideoCapture(args.camera)
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
+    return cap, False
+
+
+def calibrate(frames, cfg, tpl):
+    """Best accepted M1 homography over a few frames (or None)."""
+    best = None
+    for f in frames:
+        res = run_m1(f, cfg, tpl)
+        if res["H"] is not None and (best is None or res["score"] > best["score"]):
+            best = res
+    return best
+
+
+def draw(frame, H, st, sess, renderer, tpl, team, fps_txt, trail, cache):
+    # the camera is fixed: the projected pitch lines are drawn once and reused
+    if cache.get("lines_H") is not H:
+        blank = np.zeros_like(frame)
+        cache["lines"] = overlay_template_on_image(blank, H, tpl, color=(0, 0, 255), thickness=1).any(axis=2)
+        cache["lines_H"] = H
+    vis = frame.copy()
+    vis[cache["lines"]] = (0, 0, 255)
+    for colour, blobs in st.blobs.items():
+        for b in blobs:
+            c = tuple(np.round(b.bottom).astype(int))
+            cv2.circle(vis, c, 6, PAWN_BGR.get(colour, BALL_BGR), 2, cv2.LINE_AA)
+    mini = renderer.draw_pitch()
+    for (colour, pid), pos in st.pawns.items():
+        c = tuple(np.round(renderer.to_px(pos)[0]).astype(int))
+        cv2.circle(mini, c, 9, PAWN_BGR[colour], -1, cv2.LINE_AA)
+        cv2.putText(mini, str(pid), (c[0] - 5, c[1] + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
+    for a, b in zip(trail[:-1], trail[1:]):
+        cv2.line(mini, *(tuple(np.round(renderer.to_px(x)[0]).astype(int)) for x in (a, b)), BALL_BGR, 2, cv2.LINE_AA)
+    if st.ball is not None:
+        cv2.circle(mini, tuple(np.round(renderer.to_px(st.ball)[0]).astype(int)), 7, BALL_BGR, -1, cv2.LINE_AA)
+    cache["n"] = cache.get("n", 0) + 1
+    if cache["n"] % 15 == 1 or cache.get("team") != team or "heat" not in cache:   # heatmap twice a second
+        keys = [k for k in sess.heat if k[0] == team]
+        total = sum(sess.heat[k].counts for k in keys) if keys else np.zeros((sess.grid.ny, sess.grid.nx))
+        cache["heat"] = render_heatmap(cv2.GaussianBlur(total, (0, 0), 1.5) if keys else total, renderer, "Blues")
+        cache["team"] = team
+    heat = cache["heat"]
+    rw = 560
+    rh = int(renderer.size[1] * rw / renderer.size[0])
+    h = 2 * rh + 150                                   # minimap + heatmap + text lines
+    left = cv2.resize(vis, (int(vis.shape[1] * h / vis.shape[0]), h))
+    right = np.full((h, rw, 3), 25, np.uint8)
+    right[:rh] = cv2.resize(mini, (rw, rh))
+    right[rh + 30:2 * rh + 30] = cv2.resize(heat, (rw, rh))
+    cv2.putText(right, f"{team} team heatmap (time)  [t: switch]", (8, rh + 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+                (235, 235, 235), 1, cv2.LINE_AA)
+    y = 2 * rh + 55
+    speed = f"{st.ball_speed * 3.6:.0f} km/h" if st.ball_speed is not None else "-"
+    lines = [f"ball speed (real-pitch scale): {speed}   {fps_txt}"]
+    dists = [f"{c[0]}{pid}: {sess.distance((c, pid)):.0f} m" for (c, pid) in sorted(st.pawns)]
+    lines += [", ".join(dists[i:i + 4]) for i in range(0, len(dists), 4)]
+    for s in lines:
+        cv2.putText(right, s, (8, y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (235, 235, 235), 1, cv2.LINE_AA)
+        y += 22
+    return np.hstack([left, right])
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--camera", type=int, default=0)
+    ap.add_argument("--video", default=None, help="recorded video instead of the camera")
+    ap.add_argument("--width", type=int, default=1280)
+    ap.add_argument("--height", type=int, default=720)
+    ap.add_argument("--calib-frames", type=int, default=5)
+    ap.add_argument("--no-window", action="store_true")
+    ap.add_argument("--out", default=None, help="write the rendered view to this mp4")
+    args = ap.parse_args()
+
+    tab = load_config("tabletop")
+    cfg_m1, _ = m1_config("tabletop")
+    tpl = PitchTemplate()
+    renderer = MinimapRenderer(tpl, scale_px_per_m=6, margin_m=4)
+    cap, is_file = open_source(args)
+    if not cap.isOpened():
+        raise SystemExit("cannot open the camera / video")
+    fps_in = cap.get(cv2.CAP_PROP_FPS) or 30.0
+
+    def grab_calibration():
+        frames = []
+        while len(frames) < args.calib_frames:
+            ok, f = cap.read()
+            if not ok:
+                break
+            frames.append(f)
+        res = calibrate(frames, cfg_m1, tpl)
+        print("calibration:", "ok, score %.0f" % res["score"] if res else "FAILED (move the camera so the whole pitch is "
+              "in view, 45-60 degrees, ruler side), press c to retry")
+        return res
+
+    res = grab_calibration()
+    sess = TabletopSession(res["H"], (args.width, args.height), tab["live"], tab["scale"]) if res else None
+    team, writer, rec_path, trail, cache = "red", None, None, [], {}
+    out_tmp = Path(tempfile.mkdtemp()) / "out.mp4" if args.out else None
+    t0, n, last = time.time(), 0, time.time()
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        if frame.shape[1] != args.width:
+            frame = cv2.resize(frame, (args.width, args.height))
+        t = n / fps_in if is_file else time.time() - t0
+        n += 1
+        if sess is None:
+            view = frame.copy()
+            cv2.putText(view, "not calibrated - press c", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
+        else:
+            st = sess.step(frame, t)
+            if st.ball is not None:
+                trail = (trail + [st.ball])[-30:]
+            now = time.time()
+            fps_txt = f"{1.0 / max(now - last, 1e-6):.0f} fps"
+            last = now
+            view = draw(frame, sess.H, st, sess, renderer, tpl, team, fps_txt, trail, cache)
+        if out_tmp is not None:
+            if writer is None:
+                writer = cv2.VideoWriter(str(out_tmp), cv2.VideoWriter_fourcc(*"mp4v"), fps_in, view.shape[1::-1])
+            writer.write(view)
+        if args.no_window:
+            continue
+        cv2.imshow("tabletop", view)
+        key = cv2.waitKey(1) & 0xFF
+        if key == ord("q"):
+            break
+        if key == ord("c"):
+            res = grab_calibration()
+            sess = TabletopSession(res["H"], (args.width, args.height), tab["live"], tab["scale"]) if res else None
+        if key == ord("r") and sess is not None:
+            sess = TabletopSession(sess.H, (args.width, args.height), tab["live"], tab["scale"])
+            trail = []
+        if key == ord("t"):
+            team = "blue" if team == "red" else "red"
+        if key == ord("s"):
+            p = REPO_ROOT / "results" / "debug" / "tabletop" / f"screenshot_{int(time.time())}.png"
+            imwrite(p, view)
+            print("saved", p.relative_to(REPO_ROOT).as_posix())
+        if key == ord("v"):
+            if rec_path is None:
+                rec_path = Path(tempfile.mkdtemp()) / "rec.mp4"
+                rec = cv2.VideoWriter(str(rec_path), cv2.VideoWriter_fourcc(*"mp4v"), 30.0, frame.shape[1::-1])
+                print("recording the raw camera ... press v to stop")
+            else:
+                rec.release()
+                dst = REPO_ROOT / "results" / "videos" / f"tabletop_rec_{int(time.time())}.mp4"
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(rec_path), str(dst))
+                print("saved", dst.relative_to(REPO_ROOT).as_posix())
+                rec_path = None
+        if rec_path is not None:
+            rec.write(frame)
+    cap.release()
+    if writer is not None:
+        writer.release()
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(out_tmp), args.out)
+        print("wrote", args.out)
+    cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,17 @@
+# Team assignment (src/soccer_minimap/teams/).
+t1:                          # colour histogram of the shirt region + k-means (k = 2)
+  shirt_y: [0.15, 0.5]       # vertical part of the person box used (fraction of its height)
+  shirt_x: [0.25, 0.75]      # horizontal part (fraction of its width)
+  h_bins: 16
+  s_bins: 4
+  grass_low: [30, 40, 20]    # grass pixels are removed with the pitch-mask HSV range
+  grass_high: [90, 255, 255]
+  fit_every: 5               # k-means is fitted on the boxes of every 5th frame of the clip
+  min_box_h: 30              # px; smaller boxes give too few shirt pixels
+
+tracker:                     # ByteTrack (tracking/players.py)
+  track_high_thresh: 0.25
+  track_low_thresh: 0.1
+  new_track_thresh: 0.25
+  track_buffer: 30           # frames at 30 fps (scaled to the clip's fps)
+  match_thresh: 0.8

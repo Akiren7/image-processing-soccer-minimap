@@ -37,3 +37,27 @@ m1:
       max_height_m: 5000.0
       min_y_m: 34.0                  # camera on the y = 68 side (the long side with the ruler):
       x_range_m: [-1000.0, 1105.0]   #   removes the 180-degree ambiguity; any x is fine
+
+# Live mode (src/soccer_minimap/live/tabletop.py): one-off M1 calibration, then colour
+# segmentation every frame. HSV in OpenCV units (H 0-179). Red wraps around H = 0.
+# Areas are in pixels at the camera resolution (1280 x 720); adjust with the colour tool in class.
+live:
+  pawn_colors: [red, blue]
+  colors:
+    red:
+      ranges: [[[0, 120, 70], [6, 255, 255]], [[170, 120, 70], [179, 255, 255]]]
+      min_area: 40
+      max_area: 15000
+    blue:
+      ranges: [[[100, 120, 50], [130, 255, 255]]]
+      min_area: 40
+      max_area: 15000
+    ball:                        # orange table-tennis ball; high saturation keeps skin out
+      ranges: [[[9, 150, 120], [22, 255, 255]]]
+      min_area: 20
+      max_area: 12000            # a 40 mm ball 45 cm from a phone camera is ~45 px in radius
+  region_margin_m: 6.0           # pawns are searched on the printed pitch + this margin
+  pawn_max_jump_m: 8.0           # pitch metres a pawn may move between frames
+  pawn_max_missing: 30           # frames a hidden pawn keeps its id and position
+  ball_diameter_mm: 40           # table-tennis ball (paper millimetres)
+  ball_kalman: {q: 50.0, r: 0.25, max_gap_s: 0.5}
