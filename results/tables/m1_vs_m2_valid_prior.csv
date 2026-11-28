@@ -1,0 +1,9 @@
+method,view,frames,completeness,success_2m,median_player_err_m,mean_player_err_m,median_grid_err_m,ms
+M1,all,90,0.933,0.857,0.581,1.727,0.513,626.799
+M1,close,4,1.0,1.0,0.354,0.397,0.242,1010.128
+M1,medium,66,0.955,0.818,0.583,2.063,0.529,658.968
+M1,wide,14,1.0,1.0,0.599,0.673,0.693,449.647
+M2 + camera prior,all,90,0.567,0.44,0.795,1.198,0.682,413.439
+M2 + camera prior,close,4,0.0,0.0,,,,371.534
+M2 + camera prior,medium,66,0.576,0.561,0.61,0.839,0.621,426.328
+M2 + camera prior,wide,14,0.714,0.0,2.164,2.495,3.06,376.514

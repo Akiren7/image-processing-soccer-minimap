@@ -23,8 +23,11 @@ detector:
   extra: {}                  # any other Ultralytics train() arguments
 
 keypoints:
-  name: keypoints_gsr
-  model: yolo26s-pose.pt
+  # Round 1 ("keypoints_gsr", 28 Nov): from yolo26s-pose.pt, stopped by the 2 h budget after 30 epochs with the
+  # validation metrics still rising (pose mAP50-95 0.33). Round 2 continues from its best weights.
+  name: keypoints_gsr2
+  model: yolo26s-pose.pt     # pretrained start (used when init_from is null)
+  init_from: keypoints_gsr_best.pt   # earlier run's weights, looked up in OUT/weights (then weights/ or Drive)
   imgsz: 960
   batch: 16
   epochs: 80
@@ -33,3 +36,6 @@ keypoints:
   extra:
     mosaic: 0.0              # the "object" is the whole pitch: mosaic tiles would cut it into pieces
     fliplr: 0.5              # uses flip_idx (left <-> right keypoints) from data.yaml
+    optimizer: AdamW         # round 1 used AdamW at lr 0.002 (picked by optimizer=auto); round 2 restarts
+    lr0: 0.001               # at half that peak with a short warm-up
+    warmup_epochs: 1
