@@ -8,6 +8,9 @@ t1:                          # colour histogram of the shirt region + k-means (k
   grass_high: [90, 255, 255]
   fit_every: 5               # k-means is fitted on the boxes of every 5th frame of the clip
   min_box_h: 30              # px; smaller boxes give too few shirt pixels
+  exclude_referees: false    # fine-tuned detector only: leave its "referee" boxes out of the teams. Off because
+                             # that class is unreliable (val precision 0.24): players boxed as referee lost
+                             # their team (SNGS-040 frame accuracy 0.930 with referees kept, 0.881 excluded)
 
 tracker:                     # ByteTrack (tracking/players.py)
   track_high_thresh: 0.25

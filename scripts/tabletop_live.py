@@ -34,6 +34,7 @@ from soccer_minimap.live.tabletop import TabletopSession  # noqa: E402
 from soccer_minimap.photo_demo import m1_config  # noqa: E402
 from soccer_minimap.pitch import MinimapRenderer, PitchTemplate, overlay_template_on_image  # noqa: E402
 from soccer_minimap.projection.heatmap import render_heatmap  # noqa: E402
+from soccer_minimap.videoio import H264Writer  # noqa: E402
 
 PAWN_BGR = {"red": (40, 40, 220), "blue": (220, 110, 30)}
 BALL_BGR = (0, 140, 255)
@@ -85,7 +86,9 @@ def draw(frame, H, st, sess, renderer, tpl, team, fps_txt, trail, cache):
     if cache["n"] % 15 == 1 or cache.get("team") != team or "heat" not in cache:   # heatmap twice a second
         keys = [k for k in sess.heat if k[0] == team]
         total = sum(sess.heat[k].counts for k in keys) if keys else np.zeros((sess.grid.ny, sess.grid.nx))
-        cache["heat"] = render_heatmap(cv2.GaussianBlur(total, (0, 0), 1.5) if keys else total, renderer, "Blues")
+        hs = cache.setdefault("style", load_config("pitch").get("heatmap", {}))
+        sig = hs.get("sigma_cells", 1.0)
+        cache["heat"] = render_heatmap(cv2.GaussianBlur(total, (0, 0), sig) if keys else total, renderer, hs)
         cache["team"] = team
     heat = cache["heat"]
     rw = 560
@@ -143,7 +146,7 @@ def main():
     res = grab_calibration()
     sess = TabletopSession(res["H"], (args.width, args.height), tab["live"], tab["scale"]) if res else None
     team, writer, rec_path, trail, cache = "red", None, None, [], {}
-    out_tmp = Path(tempfile.mkdtemp()) / "out.mp4" if args.out else None
+    out_path = Path(args.out) if args.out else None
     t0, n, last = time.time(), 0, time.time()
     while True:
         ok, frame = cap.read()
@@ -164,10 +167,11 @@ def main():
             fps_txt = f"{1.0 / max(now - last, 1e-6):.0f} fps"
             last = now
             view = draw(frame, sess.H, st, sess, renderer, tpl, team, fps_txt, trail, cache)
-        if out_tmp is not None:
+        if out_path is not None:
             if writer is None:
-                writer = cv2.VideoWriter(str(out_tmp), cv2.VideoWriter_fourcc(*"mp4v"), fps_in, view.shape[1::-1])
-            writer.write(view)
+                view_even = view.shape[1] - view.shape[1] % 2, view.shape[0] - view.shape[0] % 2
+                writer = H264Writer(out_path, fps_in, view_even)       # H.264: plays on phones / in slides
+            writer.write(view[: writer.size[1], : writer.size[0]])
         if args.no_window:
             continue
         cv2.imshow("tabletop", view)
@@ -202,10 +206,7 @@ def main():
             rec.write(frame)
     cap.release()
     if writer is not None:
-        writer.release()
-        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(out_tmp), args.out)
-        print("wrote", args.out)
+        print("wrote", writer.close())
     cv2.destroyAllWindows()
 
 

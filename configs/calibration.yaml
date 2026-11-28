@@ -108,8 +108,8 @@ smoothing:
   beta: 0.2                  # velocity update (alpha-beta filter; 0 = plain EMA, lags behind a pan)
   hold_decay: 0.8            # while holding, the velocity shrinks by this factor per frame
   jump_m: 8.0                # a new H moving the anchors more than this (mean, m) is an outlier ...
-  reset_after: 2             # ... unless this many consecutive new H agree with each other (camera cut, wrong start)
-  max_hold: 50               # frames the last homography is reused when calibration fails (2 s)
+  reset_after: 3             # ... unless this many consecutive new H agree with each other (camera cut, wrong start)
+  max_hold: 25               # frames the last homography is reused when calibration fails (1 s; chosen on valid)
   confirm_start: true        # start only from two consecutive homographies that agree (no wrong first frame)
   anchors: {top: 0.55, bottom: 0.95, left: 0.1, right: 0.9}   # fractions of the image size
 

@@ -113,6 +113,7 @@ def main() -> None:
     ap.add_argument("--weights", default=None,
                     help="fine-tuned detector (classes player/goalkeeper/referee/ball); people classes are "
                          "merged to 'person' so the numbers compare directly with the COCO baseline")
+    ap.add_argument("--every", type=int, default=1, help="evaluate every k-th frame on disk")
     ap.add_argument("--tag", default=None, help="output name: results/tables/detection_<tag>_<split>.csv")
     args = ap.parse_args()
 
@@ -128,7 +129,8 @@ def main() -> None:
         seq = GSRSequence(DEFAULT_ROOT / args.split / s)
         acc = {"raw": np.zeros(3, int), "masked": np.zeros(3, int), "ball": np.zeros(3, int)}
         foot, oracle, ms = [], [], []
-        for i in range(len(seq)):
+        idx = range(0, len(seq), args.every)
+        for i in idx:
             img = seq.image(i)
             r = evaluate_frame(seq[i], img, detector, m1_cfg, det_cfg)
             for k in acc:
@@ -139,7 +141,7 @@ def main() -> None:
             if i == len(seq) // 2 and not args.weights:
                 imwrite(REPO_ROOT / "results" / "debug" / f"oracle_minimap_{s}.png", render(seq[i], img, r, tpl))
         raw, msk, ball = (prf(*acc[k]) for k in ("raw", "masked", "ball"))
-        rows.append({"clip": s, "frames": len(seq), "gt_people": int(acc["masked"][2]),
+        rows.append({"clip": s, "frames": len(idx), "gt_people": int(acc["masked"][2]),
                      "P_raw": raw["precision"], "R_raw": raw["recall"], "F1_raw": raw["f1"],
                      "P": msk["precision"], "R": msk["recall"], "F1": msk["f1"],
                      "ball_P": ball["precision"], "ball_R": ball["recall"],

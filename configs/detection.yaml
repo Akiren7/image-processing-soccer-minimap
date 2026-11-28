@@ -7,6 +7,10 @@ detector:
   imgsz: 1280                # players are small in broadcast frames -> large input size
   conf: 0.25
   iou: 0.5                   # NMS IoU threshold
+  agnostic_nms: true         # one box per person: the fine-tuned model otherwise sometimes boxes the same
+                             # person twice as player AND referee (SNGS-040: 38 of 77 false positives).
+                             # Only the kept classes enter NMS, and a ball box never overlaps a person box
+                             # by IoU 0.5, so the ball is not suppressed.
   device: cpu                # "cpu" locally, 0 for the first GPU (Colab)
   class_map:                 # model class name -> project label; other classes are dropped
     person: person

@@ -26,29 +26,41 @@ class Detection:
 
 
 def resolve_weights(weights: str | Path) -> Path:
-    """Local path, or a bare Ultralytics asset name downloaded once into weights/."""
+    """Local path, or a bare name downloaded once into weights/: our trained weights from the
+    shared Drive links in configs/weights.yaml (gdown), anything else as an Ultralytics asset."""
     p = Path(weights)
     if p.exists():
         return p
     if p.parent == Path("."):
         target = WEIGHTS_DIR / p.name
         if not target.exists():
-            from ultralytics.utils.downloads import attempt_download_asset
+            from ..config import load_config
 
             WEIGHTS_DIR.mkdir(parents=True, exist_ok=True)
-            attempt_download_asset(target)
+            drive = (load_config("weights").get("drive") or {}).get(p.name)
+            if drive:
+                import gdown
+
+                gdown.download(id=drive, output=str(target), quiet=False)
+                if not target.exists():
+                    raise FileNotFoundError(f"download of {p.name} from Drive failed (is the link public?)")
+            else:
+                from ultralytics.utils.downloads import attempt_download_asset
+
+                attempt_download_asset(target)
         return target
     raise FileNotFoundError(weights)
 
 
 class YoloDetector:
     def __init__(self, weights: str | Path, class_map: dict[str, str], imgsz: int = 1280,
-                 conf: float = 0.25, iou: float = 0.5, device="cpu"):
+                 conf: float = 0.25, iou: float = 0.5, device="cpu", agnostic_nms: bool = False):
         from ultralytics import YOLO
 
         self.model = YOLO(str(resolve_weights(weights)))
         self.class_map = class_map
-        self.kwargs = {"imgsz": imgsz, "conf": conf, "iou": iou, "device": device, "verbose": False}
+        self.kwargs = {"imgsz": imgsz, "conf": conf, "iou": iou, "device": device, "verbose": False,
+                       "agnostic_nms": agnostic_nms}
         names = self.model.names
         self._keep = {i: class_map[n] for i, n in names.items() if n in class_map}
         if not self._keep:
@@ -57,7 +69,8 @@ class YoloDetector:
     @classmethod
     def from_config(cls, cfg: dict) -> "YoloDetector":
         d = cfg["detector"]
-        return cls(d["weights"], d["class_map"], d["imgsz"], d["conf"], d["iou"], d["device"])
+        return cls(d["weights"], d["class_map"], d["imgsz"], d["conf"], d["iou"], d["device"],
+                   d.get("agnostic_nms", False))
 
     def __call__(self, img_bgr: np.ndarray) -> list[Detection]:
         res = self.model.predict(img_bgr, classes=list(self._keep), **self.kwargs)[0]

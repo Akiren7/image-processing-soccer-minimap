@@ -24,5 +24,6 @@ supervision>=0.25   # annotation utilities, ByteTrack
 umap-learn>=0.5     # T2 team assignment
 transformers>=4.45  # SigLIP image embeddings (T2)
 gradio>=5.0         # photo demo app (app/photo_demo_app.py)
+imageio-ffmpeg>=0.5 # H.264 video output (src/soccer_minimap/videoio.py)
 
 pytest>=7

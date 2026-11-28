@@ -21,3 +21,13 @@ minimap:
   grass_bgr: [60, 140, 60]
   line_bgr: [255, 255, 255]
   keypoint_bgr: [0, 0, 255]
+
+heatmap:                 # projection/heatmap.py render_heatmap: heat laid over the grass
+  cmap: magma_r          # light yellow -> orange -> red -> purple (sequential, perceptually uniform)
+  cmap_range: [0.0, 0.78]  # stop before black: the densest cells are purple, not a heavy dark blot
+  vmax_percentile: 99
+  fade: 0.3              # below 30 % of the maximum the colour fades into the grass
+  max_alpha: 0.92
+  no_data_alpha: 0.6     # grey veil over the part of the pitch never in view
+  no_data_bgr: [150, 150, 150]
+  sigma_cells: 1.0       # Gaussian smoothing of the 1 m grid (was 1.5: looked blurry)

@@ -94,7 +94,7 @@ def test_homography_sign_invariance_and_horizon():
 def test_unicode_safe_io(tmp_path):
     from soccer_minimap.io import imread, imwrite
     img = np.random.default_rng(0).integers(0, 255, (20, 30, 3), dtype=np.uint8)
-    p = tmp_path / "BARIŞ_çğüö" / "x.png"
+    p = tmp_path / "ŞĞÜİ_çğüöı" / "x.png"
     imwrite(p, img)
     np.testing.assert_array_equal(imread(p), img)
 

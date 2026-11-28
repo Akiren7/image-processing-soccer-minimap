@@ -1,7 +1,7 @@
 """Unicode-safe image I/O.
 
 cv2.imread / cv2.imwrite silently fail on Windows when the path contains
-non-ASCII characters (e.g. a user folder like C:\\Users\\BARIŞ). Always use these
+non-ASCII characters (e.g. a Turkish user folder like C:\\Users\\Öğrenci). Always use these
 helpers instead; they behave identically on Linux / Colab.
 """
 from __future__ import annotations

@@ -73,9 +73,13 @@ class _Kalman:
 
 
 def track_ball_image(detections: list, init_conf: float = 0.3, gate_px: float = 40.0, max_gap: int = 10,
-                     kalman_q: float = 4.0, kalman_r: float = 4.0) -> BallTrack:
+                     kalman_q: float = 4.0, kalman_r: float = 4.0, strong_conf: float = 0.45) -> BallTrack:
     """detections[t]: (N, 3) array of (x, y, conf) ball candidates in frame t (x, y = bottom-centre
-    of the box, image px), possibly empty. Returns the image track."""
+    of the box, image px), possibly empty. Returns the image track.
+
+    A confident detection (>= strong_conf) outside the gate restarts the track there when the
+    candidate inside the gate is weak: otherwise the track can lock onto a false positive
+    (a white boot, a line mark) and ignore the real ball for many frames."""
     T = len(detections)
     xy = np.full((T, 2), np.nan)
     status = np.zeros(T, int)
@@ -98,7 +102,12 @@ def track_ball_image(detections: list, init_conf: float = 0.3, gate_px: float = 
                 cost = d / gate - det[:, 2]      # near the prediction and confident
                 cost[~ok] = np.inf
                 chosen = det[int(cost.argmin())]
-        if chosen is not None:
+        strongest = det[int(det[:, 2].argmax())] if len(det) else None
+        if (strongest is not None and strongest[2] >= strong_conf
+                and (chosen is None or chosen[2] < strong_conf) and np.linalg.norm(strongest[:2] - pred) > gate):
+            kf, misses = _Kalman(strongest[:2], kalman_q, kalman_r), 0
+            xy[t], status[t] = strongest[:2], DETECTED
+        elif chosen is not None:
             kf.update(chosen[:2])
             xy[t], status[t], misses = chosen[:2], DETECTED, 0
         else:

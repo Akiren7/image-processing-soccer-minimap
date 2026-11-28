@@ -1,0 +1,7 @@
+# Trained weights shared on Google Drive ("anyone with the link"), so fresh Colab sessions
+# (and the instructor) can download them without our Drive. A bare weights name such as
+# "detector_gsr_best.pt" that is not in weights/ yet is fetched from here with gdown on first use
+# (src/soccer_minimap/detection/yolo_detector.py -> resolve_weights).
+drive:
+  detector_gsr_best.pt: 1A49JX2TRupU9aoQSkeQ4QQTZY11Xfygb   # notebooks/03b_train_detector.ipynb, best epoch 15 of 25
+  # keypoints_gsr_best.pt: <file id>                        # notebooks/02b_train_keypoints.ipynb (not trained yet)

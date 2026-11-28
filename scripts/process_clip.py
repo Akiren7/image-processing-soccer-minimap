@@ -8,7 +8,7 @@ recomputing them. Frames must be on disk (they are downloaded with --download).
 
 usage:
   python scripts/process_clip.py SNGS-087 --download
-  python scripts/process_clip.py SNGS-087 --weights data/training/out/weights/detector_gsr_best.pt --tag ft
+  python scripts/process_clip.py SNGS-087 --weights weights/detector_gsr_best.pt --tag ft --reuse-m1 base
 """
 from __future__ import annotations
 
@@ -22,6 +22,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from soccer_minimap.calibration import classical_hough as ch  # noqa: E402
+from soccer_minimap.calibration import pitch_mask as pm  # noqa: E402
 from soccer_minimap.calibration.m1 import run_m1  # noqa: E402
 from soccer_minimap.config import REPO_ROOT, load_config  # noqa: E402
 from soccer_minimap.datasets.soccernet_gsr import DEFAULT_ROOT, GSRSequence, download_sequence  # noqa: E402
@@ -43,6 +45,9 @@ def main():
     ap.add_argument("--download", action="store_true", help="fetch the missing frames first")
     ap.add_argument("--weights", default=None, help="detector weights (default: configs/detection.yaml)")
     ap.add_argument("--no-m1", action="store_true", help="skip calibration (detections only)")
+    ap.add_argument("--reuse-m1", default=None, metavar="TAG",
+                    help="copy the M1 results from frames_<TAG>.pkl (calibration does not depend on the "
+                         "detector), so only detection is re-run")
     ap.add_argument("--person-conf", type=float, default=0.25)
     ap.add_argument("--ball-conf", type=float, default=0.10, help="low on purpose: the ball tracker weighs confidence")
     ap.add_argument("--tag", default="base")
@@ -63,15 +68,26 @@ def main():
         det_cfg["detector"]["class_map"] = FINETUNED_MAP
     detector = YoloDetector.from_config(det_cfg)
     tpl = PitchTemplate()
+    reuse = {}
+    if args.reuse_m1:
+        with open(REPO_ROOT / "results" / "debug" / "video" / args.clip / f"frames_{args.reuse_m1}.pkl", "rb") as f:
+            reuse = {r["frame"]: r for r in pickle.load(f)["frames"]}
+        if any(f.frame not in reuse for f in frames):
+            raise SystemExit(f"frames_{args.reuse_m1}.pkl does not cover these frames")
 
     out = {"clip": args.clip, "split": args.split, "every": args.every, "tag": args.tag,
-           "size": (frames[0].width, frames[0].height), "fps": 25.0, "frames": []}
+           "size": (frames[0].width, frames[0].height), "fps": 25.0, "frames": [],
+           "weights": Path(det_cfg["detector"]["weights"]).name}
     t_start = time.time()
     for i, fr in enumerate(frames):
         img = imread(fr.image_path)
         t0 = time.time()
         if args.no_m1:
             res = {"H": None, "H_best": None, "score": np.nan, "status": "skipped", "mask": None}
+        elif reuse:
+            old = reuse[fr.frame]
+            res = {k: old[k] for k in ("H", "H_best", "score", "status")}
+            res["mask"] = pm.pitch_mask(ch.resize_to_width(img, m1_cfg["process_width"])[0], m1_cfg["pitch_mask"])
         else:
             res = run_m1(img, m1_cfg, tpl)
         t1 = time.time()
@@ -81,7 +97,8 @@ def main():
         arr = np.array([[*d.bbox, d.score, LABELS.index(d.label)] for d in dets], float).reshape(-1, 6)
         out["frames"].append({"frame": fr.frame, "H": res.get("H"), "H_best": res.get("H_best"),
                               "score": float(res.get("score", np.nan) or np.nan), "status": res.get("status"),
-                              "dets": arr, "ms_m1": 1000 * (t1 - t0), "ms_det": 1000 * (t2 - t1)})
+                              "dets": arr, "ms_m1": reuse[fr.frame]["ms_m1"] if reuse else 1000 * (t1 - t0),
+                              "ms_det": 1000 * (t2 - t1)})
         if (i + 1) % 50 == 0 or i + 1 == len(frames):
             ok = np.mean([f["H"] is not None for f in out["frames"]])
             print(f"{args.clip}: {i + 1}/{len(frames)} frames, H found {ok:.0%}, "
