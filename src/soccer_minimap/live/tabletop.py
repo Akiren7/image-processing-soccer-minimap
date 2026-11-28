@@ -71,19 +71,21 @@ def find_blobs(img: np.ndarray, colors: dict, region: np.ndarray | None = None, 
     return out
 
 
-def pitch_region(H: np.ndarray, img_size: tuple[int, int], margin_m: float = 6.0) -> np.ndarray:
-    """Image mask of the printed pitch plus a margin (pitch rectangle projected with H^-1)."""
+def pitch_region(H: np.ndarray, img_size: tuple[int, int], margin_m: float = 6.0, step: int = 4) -> np.ndarray:
+    """Image mask of the printed pitch plus a margin: pixels (on a `step` grid) whose pitch position
+    lies in the enlarged rectangle. Done image -> pitch rather than by filling the projected
+    corners: with a low camera the far corners plus the margin lie beyond the horizon, their
+    projection flips sign and the filled polygon came out empty (2nd A4 test, 28 Nov)."""
     W, Hh = img_size
-    L, Wd = 105.0, 68.0
-    corners = np.array([[-margin_m, -margin_m], [L + margin_m, -margin_m], [L + margin_m, Wd + margin_m],
-                        [-margin_m, Wd + margin_m]], float)
-    px = apply_homography(np.linalg.inv(H), corners)
-    m = np.zeros((Hh, W), np.uint8)
-    if np.isfinite(px).all():
-        cv2.fillPoly(m, [np.round(px).astype(np.int32)], 255)
-    else:
-        m[:] = 255
-    return m
+    ys, xs = np.mgrid[step / 2:Hh:step, step / 2:W:step]
+    pts = np.column_stack([xs.ravel(), ys.ravel()])
+    ref = apply_homography(np.linalg.inv(H), np.array([[52.5, 34.0]]))[0]   # image of the centre spot
+    p = apply_homography(H, pts, ref=ref if np.isfinite(ref).all() else None)
+    with np.errstate(invalid="ignore"):
+        ok = ((p[:, 0] >= -margin_m) & (p[:, 0] <= 105.0 + margin_m)
+              & (p[:, 1] >= -margin_m) & (p[:, 1] <= 68.0 + margin_m))
+    small = ok.reshape(xs.shape).astype(np.uint8) * 255
+    return cv2.resize(small, (W, Hh), interpolation=cv2.INTER_NEAREST)
 
 
 def camera_on_pitch(H: np.ndarray, img_size: tuple[int, int]) -> tuple[np.ndarray, float]:

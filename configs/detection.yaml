@@ -16,6 +16,13 @@ detector:
     person: person
     sports ball: ball
 
+# Fine-tuned on SoccerNet-GSR train (notebooks/03b_train_detector.ipynb, Drive link in configs/weights.yaml).
+# The video pipeline (web app Video tab, scripts/process_video.py) uses it by default: person F1
+# 0.924 -> 0.947 and ball track recall/precision 0.50/0.70 -> 0.61/0.91 on valid 022/040/087.
+finetuned:
+  weights: detector_gsr_best.pt
+  class_map: {player: player, goalkeeper: goalkeeper, referee: referee, ball: ball}
+
 filter:
   use_pitch_mask: true       # drop detections whose foot point is outside the pitch mask
   mask_dilate_px: 25         # tolerance around the mask (players on the touchline)

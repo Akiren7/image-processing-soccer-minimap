@@ -21,12 +21,9 @@ from __future__ import annotations
 import argparse
 import json
 import pickle
-import shutil
 import sys
-import tempfile
 from pathlib import Path
 
-import cv2
 import numpy as np
 import pandas as pd
 
@@ -38,18 +35,17 @@ from soccer_minimap.datasets.soccernet_gsr import DEFAULT_ROOT, GSRSequence, gt_
 from soccer_minimap.eval.calibration_metrics import grid_error  # noqa: E402
 from soccer_minimap.geometry import apply_homography  # noqa: E402
 from soccer_minimap.io import imread, imwrite  # noqa: E402
-from soccer_minimap.videoio import H264Writer  # noqa: E402
-from soccer_minimap.pitch import MinimapRenderer, PitchTemplate, overlay_template_on_image  # noqa: E402
+from soccer_minimap.pitch import MinimapRenderer, PitchTemplate  # noqa: E402
 from soccer_minimap.projection.heatmap import HeatmapAccumulator, PitchGrid, render_heatmap  # noqa: E402
 from soccer_minimap.teams.hsv_kmeans import (colour_feature, fit_teams, map_to_reference, shirt_crop,  # noqa: E402
                                              track_majority)
 from soccer_minimap.tracking.ball import ground_and_air, track_ball_image  # noqa: E402
 from soccer_minimap.tracking.players import PlayerTracker  # noqa: E402
+from soccer_minimap.video_pipeline import path_length, render_video  # noqa: E402
 
 PERSON_IDS = (0, 1, 2, 3)   # person / player / goalkeeper / referee (scripts/process_clip.py LABELS)
 REFEREE_ID = 3              # only the fine-tuned detector tells referees apart (teams.yaml -> t1.exclude_referees)
 BALL_ID = 4
-TEAM_BGR = {0: (60, 60, 230), 1: (230, 120, 40), None: (230, 230, 230)}   # team A red, team B blue, unknown
 HS = load_config("pitch").get("heatmap", {"sigma_cells": 1.0})                  # heatmap style
 
 
@@ -69,23 +65,6 @@ def update_table(path: Path, df: pd.DataFrame, clip: str, tag: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False)
 
-
-def path_length(pts: np.ndarray, fps: float, window: int = 25, step: int = 12, vmax: float = 10.0) -> float:
-    """Distance covered (m) along a track of foot positions. The foot point jitters from frame to
-    frame (box bottom, calibration); summed frame by frame that noise alone would add metres.
-    So the path is smoothed with a centred moving average over `window` frames (edges handled by
-    averaging over the frames that exist, nothing is cut off), sampled every `step` frames, and
-    each step is capped at sprint speed `vmax`."""
-    pts = np.asarray(pts, float)
-    pts = pts[np.isfinite(pts).all(1)]
-    if len(pts) < 3:
-        return float("nan")
-    k = np.ones(min(window, len(pts)))
-    norm = np.convolve(np.ones(len(pts)), k, mode="same")
-    sm = np.column_stack([np.convolve(pts[:, i], k, mode="same") / norm for i in (0, 1)])
-    idx = np.unique(np.r_[np.arange(0, len(sm), step), len(sm) - 1])
-    d = np.linalg.norm(np.diff(sm[idx], axis=0), axis=1)
-    return float(np.minimum(d, vmax * np.diff(idx) / fps).sum())
 
 
 def load_gt(seq: GSRSequence, numbers: list[int], cache: Path) -> dict:
@@ -350,8 +329,13 @@ def main():
 
     # ------------------------------------------------------------------ 6. video
     if args.video:
-        render_video(REPO_ROOT / "results" / "videos" / f"{args.clip}_{args.tag}.mp4", seq, F, H_use, people, tr_det,
-                     renderer, grid, side_of, fps, (W, Hh), args.video_frames)
+        out = REPO_ROOT / "results" / "videos" / f"{args.clip}_{args.tag}.mp4"
+        frames = (imread(seq.dir / "img1" / f"{fr['frame']:06d}.jpg") for fr in F)
+        final = render_video(out, frames, H_use, people, tr_det, renderer, grid, side_of, fps, (W, Hh), seq.name, HS,
+                             frame_numbers=[fr["frame"] for fr in F], max_frames=args.video_frames)
+        imwrite(d / f"final_heatmaps_{args.tag}.png", final)
+        n = len(F) if args.video_frames is None else min(args.video_frames, len(F))
+        print("video:", out.relative_to(REPO_ROOT).as_posix(), f"({n} frames + 4 s final heatmaps)")
 
 
 def summary_figure(path, clip, renderer, team_acc, side_of, ball_acc, tr_det, tr_gt, pl_acc, longest, longest_s,
@@ -400,126 +384,6 @@ def summary_figure(path, clip, renderer, team_acc, side_of, ball_acc, tr_det, tr
     fig.savefig(path, dpi=80)
     plt.close(fig)
     print("summary figure:", Path(path).relative_to(REPO_ROOT).as_posix())
-
-
-def final_heatmaps(name, renderer, team_acc, ball_acc, side_of, fps, size, seconds):
-    """Closing screen: where each team, all players and the ball spent the most time in the clip."""
-    W, Hh = size
-    pw = 760                                                  # 2 x 2 panels fit the 1920 x 1178 frame
-    ph = int(round(pw * renderer.size[1] / renderer.size[0]))
-    canvas = np.full((Hh, W, 3), 25, np.uint8)
-    both = HeatmapAccumulator(team_acc[0].grid)
-    both.counts = team_acc[0].counts + team_acc[1].counts
-    both.coverage = team_acc[0].coverage                     # same frames in view for both teams
-    panels = [(team_acc[0].density(HS["sigma_cells"]), f"team A (red, {side_of.get(0, '?')})"),
-              (team_acc[1].density(HS["sigma_cells"]), f"team B (blue, {side_of.get(1, '?')})"),
-              (both.density(HS["sigma_cells"]), "all players"),
-              (ball_acc.time_map(fps, HS["sigma_cells"]), "ball")]
-    cv2.putText(canvas, f"{name}: final heatmaps of the clip ({seconds:.0f} s) - where the most time was spent",
-                (40, 34), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (240, 240, 240), 2, cv2.LINE_AA)
-    x_off, y_off, label_h = (W - 2 * pw) // 3, 52, 26
-    for i, (vals, title) in enumerate(panels):
-        r, c = divmod(i, 2)
-        x = x_off + c * (pw + x_off)
-        y = y_off + r * (ph + label_h + 8)
-        cv2.putText(canvas, title, (x, y + 19), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (235, 235, 235), 1, cv2.LINE_AA)
-        img = cv2.resize(render_heatmap(vals, renderer, HS), (pw, ph), interpolation=cv2.INTER_AREA)
-        canvas[y + label_h:y + label_h + ph, x:x + pw] = img[: max(0, min(ph, Hh - y - label_h))]
-    cv2.putText(canvas, "players: average number in a cell while it was in view (grey: never in view) | ball: time per cell",
-                (40, Hh - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 200, 200), 1, cv2.LINE_AA)
-    return canvas
-
-
-def render_video(out_path: Path, seq, F, H_use, people, tr, renderer, grid, side_of, fps, size, max_frames=None):
-    """Layout (1920 wide): broadcast frame with overlay | live minimap + status
-                           team A heatmap | team B heatmap | ball heatmap (all cumulative)."""
-    W, Hh = size
-    tpl = renderer.template
-    base = renderer.draw_pitch()
-    pw = 640
-    ph = int(round(base.shape[0] * pw / base.shape[1]))
-    top_h, label_h = 720, 28
-    canvas_h = top_h + label_h + ph
-    vw = H264Writer(out_path, fps, (1920, canvas_h))      # H.264: plays on phones / WhatsApp / PowerPoint
-    acc = {0: HeatmapAccumulator(grid), 1: HeatmapAccumulator(grid)}
-    ball_acc = HeatmapAccumulator(grid)
-    n = len(F) if max_frames is None else min(max_frames, len(F))
-    trail = []
-    font = cv2.FONT_HERSHEY_SIMPLEX
-
-    def text(img, s, org, scale=0.6, color=(235, 235, 235)):
-        cv2.putText(img, s, org, font, scale, color, 1, cv2.LINE_AA)
-
-    for t in range(n):
-        img = imread(seq.dir / "img1" / f"{F[t]['frame']:06d}.jpg")
-        H = H_use[t]
-        if H is not None:
-            img = overlay_template_on_image(img, H, tpl, color=(0, 0, 255), thickness=2, ref_px=(W / 2, Hh - 1))
-        p = people[t]
-        for b, tm in zip(p["boxes"], p["team"]):
-            cv2.rectangle(img, (int(b[0]), int(b[1])), (int(b[2]), int(b[3])), TEAM_BGR.get(tm, TEAM_BGR[None]), 2)
-        if np.isfinite(tr.xy_img[t]).all():
-            cv2.circle(img, tuple(np.round(tr.xy_img[t] - [0, 6]).astype(int)), 12, (0, 140, 255), 3)
-        left = cv2.resize(img, (1280, top_h), interpolation=cv2.INTER_AREA)
-
-        mini = base.copy()
-        if H is not None:
-            vis = grid.visible(H, (W, Hh))
-            for k in (0, 1):
-                sel = np.array([tm == k for tm in p["team"]], bool)
-                acc[k].add(p["pitch"][sel] if sel.any() else np.zeros((0, 2)), visible=vis)
-            shade = cv2.resize(vis.astype(np.uint8), (
-                int(round(renderer.to_px(np.array([[105.0, 68.0]]))[0][0] - renderer.to_px(np.array([[0.0, 0.0]]))[0][0])),
-                int(round(renderer.to_px(np.array([[105.0, 68.0]]))[0][1] - renderer.to_px(np.array([[0.0, 0.0]]))[0][1]))),
-                interpolation=cv2.INTER_NEAREST)
-            x0, y0 = np.round(renderer.to_px(np.array([[0.0, 0.0]]))[0]).astype(int)
-            roi = mini[y0:y0 + shade.shape[0], x0:x0 + shade.shape[1]]
-            roi[shade > 0] = (0.75 * roi[shade > 0] + 0.25 * np.array([200, 230, 230])).astype(np.uint8)
-        for pt, tm in zip(p["pitch"], p["team"]):
-            if np.isfinite(pt).all():
-                c = tuple(np.round(renderer.to_px(pt)[0]).astype(int))
-                cv2.circle(mini, c, 7, TEAM_BGR.get(tm, TEAM_BGR[None]), -1, cv2.LINE_AA)
-                cv2.circle(mini, c, 7, (20, 20, 20), 1, cv2.LINE_AA)
-        if np.isfinite(tr.ground_xy[t]).all():
-            trail.append((tr.ground_xy[t], bool(tr.in_air[t])))
-            ball_acc.add(tr.ground_xy[t][None])
-        trail = trail[-int(2 * fps):]
-        for (a, fa), (b, fb) in zip(trail[:-1], trail[1:]):
-            if np.linalg.norm(a - b) > 15:          # do not draw jumps (lost track, camera cut)
-                continue
-            pa, pb = (tuple(np.round(renderer.to_px(x)[0]).astype(int)) for x in (a, b))
-            cv2.line(mini, pa, pb, (0, 230, 255) if (fa or fb) else (0, 140, 255), 2, cv2.LINE_AA)
-        if trail:
-            cv2.circle(mini, tuple(np.round(renderer.to_px(trail[-1][0])[0]).astype(int)), 6, (0, 140, 255), -1, cv2.LINE_AA)
-
-        canvas = np.full((canvas_h, 1920, 3), 25, np.uint8)
-        canvas[:top_h, :1280] = left
-        canvas[:ph, 1280:] = cv2.resize(mini, (pw, ph), interpolation=cv2.INTER_AREA)
-        y = ph + 34
-        status = "homography ok" if H is not None else "no homography"
-        ball_state = "-" if not np.isfinite(tr.ground_xy[t]).all() else ("in the air (shadow interpolated)" if tr.in_air[t] else "on the ground")
-        for s in (f"{seq.name}  frame {F[t]['frame']}  ({t / fps:5.1f} s)", f"calibration: M1 + smoothing, {status}",
-                  f"players on the minimap: {int(np.isfinite(p['pitch']).all(1).sum())}", f"ball: {ball_state}",
-                  "red / blue: teams (T1, shirt colour + k-means)", "orange: ball, yellow trail: flight",
-                  "shaded: part of the pitch in view"):
-            text(canvas, s, (1295, y))
-            y += 30
-        heat = [render_heatmap(acc[0].density(HS["sigma_cells"]), renderer, HS),
-                render_heatmap(acc[1].density(HS["sigma_cells"]), renderer, HS),
-                render_heatmap(ball_acc.time_map(fps, HS["sigma_cells"]), renderer, HS)]
-        names = [f"team A (red, {side_of.get(0, '?')}) - players per cell while in view",
-                 f"team B (blue, {side_of.get(1, '?')}) - players per cell while in view", "ball - time per cell"]
-        for k, (hm, nm) in enumerate(zip(heat, names)):
-            canvas[top_h + label_h:, 640 * k:640 * (k + 1)] = cv2.resize(hm, (pw, ph), interpolation=cv2.INTER_AREA)
-            text(canvas, nm, (640 * k + 8, top_h + 20), 0.55)
-        vw.write(canvas)
-    # closing screen: the final heatmaps of the whole clip, held for a few seconds
-    final = final_heatmaps(seq.name, renderer, acc, ball_acc, side_of, fps, (1920, canvas_h), n / fps)
-    for _ in range(int(4 * fps)):
-        vw.write(final)
-    vw.close()
-    imwrite(out_path.parent.parent / "debug" / "video" / seq.name / f"final_heatmaps_{out_path.stem.split('_', 1)[-1]}.png", final)
-    print("video:", out_path.relative_to(REPO_ROOT).as_posix(), f"({n} frames + 4 s final heatmaps)")
 
 
 if __name__ == "__main__":

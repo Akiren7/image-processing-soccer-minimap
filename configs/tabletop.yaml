@@ -33,10 +33,21 @@ m1:
       # symmetric, so the prior is still needed to choose between the four mirror/rotation
       # hypotheses that explain the lines equally well.
       enabled: true
-      min_height_m: 10.0             # camera above the paper (rejects mirrored hypotheses)
+      min_height_m: 25.0             # camera above the paper (rejects mirrored hypotheses). A phone is always
+                                     # >= 15 cm above the print (>= 30 m at 1:200, >= 60 m at 1:400). Was 10:
+                                     # on the 2nd A4 test (28 Nov, very low camera) a wrong hypothesis with the
+                                     # camera 11 m (3 cm) above a pitch corner won 4 of 7 calibration frames.
       max_height_m: 5000.0
-      min_y_m: 34.0                  # camera on the y = 68 side (the long side with the ruler):
-      x_range_m: [-1000.0, 1105.0]   #   removes the 180-degree ambiguity; any x is fine
+      min_y_m: 55.0                  # camera on the y = 68 side (the long side with the ruler), at most a little
+      x_range_m: [-1000.0, 1105.0]   #   inside the touchline (was 34); also removes the 180-degree ambiguity
+
+# Black-and-white home print (test only, scripts/tabletop_live.py --bw): the grass comes out grey,
+# so the pitch mask looks for unsaturated mid-grey instead of green (white lines and the unprinted
+# border are brighter, a wooden table is more saturated).
+m1_bw:
+  pitch_mask:
+    hsv_low: [0, 0, 40]
+    hsv_high: [179, 60, 200]
 
 # Live mode (src/soccer_minimap/live/tabletop.py): one-off M1 calibration, then colour
 # segmentation every frame. HSV in OpenCV units (H 0-179). Red wraps around H = 0.

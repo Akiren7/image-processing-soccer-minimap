@@ -98,8 +98,12 @@ def download_sequence(seq: str, split: str = "valid", root: str | Path = DEFAULT
 
     seq_dir = Path(root) / split / seq
     (seq_dir / "img1").mkdir(parents=True, exist_ok=True)
+    labels = seq_dir / "Labels-GameState.json"
+    if labels.exists() and frames is not None and max_frames is None:
+        # everything already on disk -> no connection (opening the remote zip alone takes seconds)
+        if all((seq_dir / "img1" / f"{f:06d}.jpg").exists() for f in frames):
+            return seq_dir
     with RemoteZip(zip_url(split)) as z:
-        labels = seq_dir / "Labels-GameState.json"
         if not labels.exists():
             labels.write_bytes(z.read(f"{seq}/Labels-GameState.json"))
         n_total = json.loads(labels.read_text(encoding="utf-8"))["info"]["seq_length"]
