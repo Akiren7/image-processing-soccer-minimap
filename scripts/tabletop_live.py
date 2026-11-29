@@ -11,7 +11,9 @@ Without a window (Colab, recorded video): --no-window --out results/videos/table
 
 usage:
   python scripts/tabletop_live.py --camera 0
-  python scripts/tabletop_live.py --camera 1 --bw        (black-and-white home print)
+  python scripts/tabletop_live.py --camera 1 --bw --scale 400     (black-and-white A4 home print)
+Colours: tune them with scripts/tabletop_colors.py first; it writes configs/tabletop_colors.yaml,
+which overrides configs/tabletop.yaml -> live.colors (delete the file to go back to the defaults).
   python scripts/tabletop_live.py --video my_recording.mp4 --no-window --out results/videos/tabletop_out.mp4
 """
 from __future__ import annotations
@@ -32,7 +34,7 @@ from soccer_minimap.calibration.m1 import run_m1  # noqa: E402
 from soccer_minimap.config import REPO_ROOT, load_config, merge_config  # noqa: E402
 from soccer_minimap.geometry import apply_homography  # noqa: E402
 from soccer_minimap.io import imwrite  # noqa: E402
-from soccer_minimap.live.tabletop import TabletopSession  # noqa: E402
+from soccer_minimap.live.tabletop import TabletopSession, load_live_config  # noqa: E402
 from soccer_minimap.photo_demo import m1_config  # noqa: E402
 from soccer_minimap.pitch import MinimapRenderer, PitchTemplate, overlay_template_on_image  # noqa: E402
 from soccer_minimap.projection.heatmap import render_heatmap  # noqa: E402
@@ -89,10 +91,17 @@ def draw(frame, H, st, sess, renderer, tpl, team, fps_txt, trail, cache):
         cache["lines_H"] = H
     vis = frame.copy()
     vis[cache["lines"]] = (0, 0, 255)
-    for colour, blobs in st.blobs.items():
+    for colour, blobs in st.raw_blobs.items():          # rejected colour blobs: thin grey boxes
         for b in blobs:
-            c = tuple(np.round(b.bottom).astype(int))
-            cv2.circle(vis, c, 6, PAWN_BGR.get(colour, BALL_BGR), 2, cv2.LINE_AA)
+            if not any(b is a for a in st.blobs.get(colour, [])):
+                x0, y0, x1, y1 = b.bbox.astype(int)
+                cv2.rectangle(vis, (x0, y0), (x1, y1), (150, 150, 150), 1)
+    for colour, blobs in st.blobs.items():               # accepted (after size / ball filters)
+        for b in blobs:
+            x0, y0, x1, y1 = b.bbox.astype(int)
+            cv2.rectangle(vis, (x0, y0), (x1, y1), PAWN_BGR.get(colour, BALL_BGR), 2)
+            c = tuple(np.round(b.bottom if colour != "ball" else b.centroid).astype(int))
+            cv2.circle(vis, c, 5, PAWN_BGR.get(colour, BALL_BGR), -1, cv2.LINE_AA)
     mini = renderer.draw_pitch()
     for (colour, pid), pos in st.pawns.items():
         c = tuple(np.round(renderer.to_px(pos)[0]).astype(int))
@@ -121,7 +130,8 @@ def draw(frame, H, st, sess, renderer, tpl, team, fps_txt, trail, cache):
     cv2.putText(right, f"{team} team heatmap (time)  [t: switch]", (8, rh + 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
                 (235, 235, 235), 1, cv2.LINE_AA)
     y = 2 * rh + 55
-    speed = f"{st.ball_speed * 3.6:.0f} km/h" if st.ball_speed is not None else "-"
+    speed = (f"{st.ball_speed * 3.6:.0f} km/h  (paper {st.ball_speed_paper:.0f} cm/s)"
+             if st.ball_speed is not None else "-")
     lines = [f"ball speed (real-pitch scale): {speed}   {fps_txt}"]
     dists = [f"{c[0]}{pid}: {sess.distance((c, pid)):.0f} m" for (c, pid) in sorted(st.pawns)]
     lines += [", ".join(dists[i:i + 4]) for i in range(0, len(dists), 4)]
@@ -141,9 +151,19 @@ def main():
     ap.add_argument("--no-window", action="store_true")
     ap.add_argument("--out", default=None, help="write the rendered view to this mp4")
     ap.add_argument("--bw", action="store_true", help="black-and-white print: grey instead of green pitch mask")
+    ap.add_argument("--scale", type=float, default=None, help="print scale 1:N (default configs/tabletop.yaml: 200 = A2; "
+                    "400 for the A4 test print)")
+    ap.add_argument("--ball-mm", type=float, default=None, help="ball diameter in mm (default 40, table tennis)")
+    ap.add_argument("--colors", default=None, help="colour override yaml (default configs/tabletop_colors.yaml if it exists)")
     args = ap.parse_args()
 
     tab = load_config("tabletop")
+    live = load_live_config(tab, args.colors)
+    if args.ball_mm:
+        live["ball_diameter_mm"] = args.ball_mm
+    scale = args.scale or tab["scale"]
+    print(f"scale 1:{scale:.0f}, ball {live['ball_diameter_mm']:.0f} mm, colours from",
+          live.get("_colors_from", "configs/tabletop.yaml"))
     cfg_m1, _ = m1_config("tabletop")
     if args.bw:
         cfg_m1 = merge_config(cfg_m1, tab.get("m1_bw"))
@@ -167,7 +187,7 @@ def main():
         return res
 
     res = grab_calibration()
-    sess = TabletopSession(res["H"], (args.width, args.height), tab["live"], tab["scale"]) if res else None
+    sess = TabletopSession(res["H"], (args.width, args.height), live, scale) if res else None
     team, writer, rec_path, rec_view, trail, cache = "red", None, None, None, [], {}
     out_path = Path(args.out) if args.out else None
     t0, n, last = time.time(), 0, time.time()
@@ -204,9 +224,9 @@ def main():
                 break
             if key == ord("c"):
                 res = grab_calibration()
-                sess = TabletopSession(res["H"], (args.width, args.height), tab["live"], tab["scale"]) if res else None
+                sess = TabletopSession(res["H"], (args.width, args.height), live, scale) if res else None
             if key == ord("r") and sess is not None:
-                sess = TabletopSession(sess.H, (args.width, args.height), tab["live"], tab["scale"])
+                sess = TabletopSession(sess.H, (args.width, args.height), live, scale)
                 trail = []
             if key == ord("t"):
                 team = "blue" if team == "red" else "red"

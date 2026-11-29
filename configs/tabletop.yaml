@@ -51,24 +51,40 @@ m1_bw:
 
 # Live mode (src/soccer_minimap/live/tabletop.py): one-off M1 calibration, then colour
 # segmentation every frame. HSV in OpenCV units (H 0-179). Red wraps around H = 0.
-# Areas are in pixels at the camera resolution (1280 x 720); adjust with the colour tool in class.
+# Areas are in pixels at the camera resolution (1280 x 720). min/max_area are only a coarse noise floor /
+# ceiling: the real size test is the expected-size gate below. Tune with scripts/tabletop_colors.py in class.
 live:
   pawn_colors: [red, blue]
   colors:
     red:
       ranges: [[[0, 120, 70], [6, 255, 255]], [[170, 120, 70], [179, 255, 255]]]
       min_area: 40
-      max_area: 15000
+      max_area: 100000
     blue:
       ranges: [[[100, 120, 50], [130, 255, 255]]]
       min_area: 40
-      max_area: 15000
+      max_area: 100000
     ball:                        # orange table-tennis ball; high saturation keeps skin out
       ranges: [[[9, 150, 120], [22, 255, 255]]]
       min_area: 20
-      max_area: 12000            # a 40 mm ball 45 cm from a phone camera is ~45 px in radius
-  region_margin_m: 6.0           # pawns are searched on the printed pitch + this margin
+      max_area: 100000           # a 40 mm ball 15 cm from a low phone camera is ~60k px (A4 test, 28 Nov)
+  colors_file: configs/tabletop_colors.yaml   # optional override of `colors` (scripts/tabletop_colors.py writes it)
+  region_margin_m: 6.0           # colour pixels are searched on the printed pitch + this margin
+  # Expected size: a pawn is a cylinder of this footprint and height, the ball a sphere (paper mm;
+  # converted with the print scale). Projected with the camera implied by H, they give the area a
+  # real pawn / ball would have at a blob's ground point; blobs outside area_range x that are dropped.
+  pawn_diameter_mm: 25
+  pawn_height_mm: 40
+  pawn_area_range: [0.25, 3.0]   # accepted blob area / expected area (pawns taper, light varies)
+  pawn_margin_mm: 10             # a pawn's ground point must lie on the pitch + this margin (paper mm)
+  merge_gap: 0.3                 # fragments closer than this x expected width are merged first
+  drop_on_ball: true             # red blobs overlapping an orange (ball) blob are not pawns
   pawn_max_jump_m: 8.0           # pitch metres a pawn may move between frames
-  pawn_max_missing: 30           # frames a hidden pawn keeps its id and position
-  ball_diameter_mm: 40           # table-tennis ball (paper millimetres)
+  pawn_max_missing: 30           # frames a hidden (confirmed) pawn keeps its id and position
+  pawn_min_hits: 8               # frames a new pawn must be seen before it is shown / counted
+  pawn_tentative_missing: 2      # an unconfirmed track dies after this many misses
+  ball_diameter_mm: 40           # table-tennis ball (paper millimetres; tabletop_live.py --ball-mm)
+  ball_area_range: [0.3, 3.0]
+  ball_gate_mm: 60               # a ball blob farther than this (paper mm) from the prediction is ignored ...
+  ball_reacquire: 3              # ... unless that happens this many frames in a row (it really moved)
   ball_kalman: {q: 50.0, r: 0.25, max_gap_s: 0.5}
