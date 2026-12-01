@@ -40,10 +40,16 @@ from soccer_minimap.live.tabletop import TabletopSession, load_live_config  # no
 from soccer_minimap.photo_demo import m1_config  # noqa: E402
 from soccer_minimap.pitch import MinimapRenderer, PitchTemplate, overlay_template_on_image  # noqa: E402
 from soccer_minimap.projection.heatmap import render_heatmap  # noqa: E402
-from soccer_minimap.videoio import H264Writer  # noqa: E402
+from soccer_minimap.videoio import H264Writer, retime  # noqa: E402
 
 PAWN_BGR = {"red": (40, 40, 220), "blue": (220, 110, 30)}
 BALL_BGR = (0, 140, 255)
+
+
+def times_file(video) -> Path:
+    """Frame times written next to a v-recording (the live loop is slower than the camera)."""
+    v = Path(video)
+    return v.with_name(v.stem + "_times.csv")
 
 
 def open_source(args):
@@ -74,15 +80,26 @@ def calibrate(frames, cfg, tpl, agree_m: float = 2.0):
     return res[best]
 
 
-def stop_recording(rec, rec_path, rec_view):
+def stop_recording(rec, rec_path, rec_view, times, stamp):
     """Finish a v-recording: the raw camera (re-processable, e.g. notebook 05) and the rendered view
-    with minimap and heatmap (H.264, for slides) both go to results/videos/."""
+    with minimap and heatmap (H.264, for slides) both go to results/videos/. Frames are written at
+    a nominal 30 fps but arrive at the loop's rate (8-17 fps), so both files are re-timed to the
+    measured rate and the exact frame times go to tabletop_rec_<stamp>_times.csv, which
+    --video reads (ball speed needs the real time steps)."""
     rec.release()
-    dst = REPO_ROOT / "results" / "videos" / f"tabletop_rec_{int(time.time())}.mp4"
+    dst = REPO_ROOT / "results" / "videos" / f"tabletop_rec_{stamp}.mp4"
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(rec_path), str(dst))
-    print("saved", dst.relative_to(REPO_ROOT).as_posix())
-    print("saved", Path(rec_view.close()).relative_to(REPO_ROOT).as_posix())
+    view = Path(rec_view.close())
+    t = np.asarray(times, float) - (times[0] if times else 0.0)
+    fps_real = (len(t) - 1) / t[-1] if len(t) > 1 and t[-1] > 0 else 30.0
+    for f in (dst, view):
+        retime(f, 30.0, fps_real)
+    np.savetxt(times_file(dst), np.column_stack([np.arange(len(t)), t]), fmt=["%d", "%.4f"], delimiter=",",
+               header="frame,t_s", comments="")
+    print(f"saved {dst.relative_to(REPO_ROOT).as_posix()} ({len(t)} frames, {t[-1] if len(t) else 0:.1f} s, "
+          f"{fps_real:.1f} fps) + frame times")
+    print("saved", view.relative_to(REPO_ROOT).as_posix())
 
 
 def draw(frame, H, st, sess, renderer, tpl, team, fps_txt, trail, cache):
@@ -181,6 +198,12 @@ def main():
     if not cap.isOpened():
         raise SystemExit("cannot open the camera / video")
     fps_in = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    frame_times = None
+    if args.video and times_file(args.video).exists():          # a v-recording: use the real frame times
+        frame_times = np.loadtxt(times_file(args.video), delimiter=",", skiprows=1, ndmin=2)[:, 1]
+        print(f"frame times from {times_file(args.video).name}")
+        if len(frame_times) > 1 and frame_times[-1] > 0:
+            fps_in = (len(frame_times) - 1) / frame_times[-1]       # --out plays at the real speed
 
     def grab_calibration():
         frames = []
@@ -215,7 +238,12 @@ def main():
                 break
             if frame.shape[1] != args.width:
                 frame = cv2.resize(frame, (args.width, args.height))
-            t = n / fps_in if is_file else time.time() - t0
+            if not is_file:
+                t = time.time() - t0
+            elif frame_times is not None and n < len(frame_times):
+                t = float(frame_times[n])
+            else:
+                t = n / fps_in
             n += 1
             if sess is None:
                 view = frame.copy()
@@ -253,23 +281,24 @@ def main():
                 print("saved", p.relative_to(REPO_ROOT).as_posix())
             if key == ord("v"):
                 if rec_path is None:
-                    rec_path = Path(tempfile.mkdtemp()) / "rec.mp4"
+                    rec_path, rec_times = Path(tempfile.mkdtemp()) / "rec.mp4", []
                     rec = cv2.VideoWriter(str(rec_path), cv2.VideoWriter_fourcc(*"mp4v"), 30.0, frame.shape[1::-1])
                     stamp = int(time.time())
                     view_even = view.shape[1] - view.shape[1] % 2, view.shape[0] - view.shape[0] % 2
                     rec_view = H264Writer(REPO_ROOT / "results" / "videos" / f"tabletop_view_{stamp}.mp4", 30.0, view_even)
                     print("recording the raw camera + the rendered view ... press v to stop")
                 else:
-                    stop_recording(rec, rec_path, rec_view)
+                    stop_recording(rec, rec_path, rec_view, rec_times, stamp)
                     rec_path = None
             if rec_path is not None:
                 rec.write(frame)
+                rec_times.append(time.time())
                 rec_view.write(view[: rec_view.size[1], : rec_view.size[0]])
     except KeyboardInterrupt:                  # Ctrl+C in the terminal: stop cleanly
         print("stopped (Ctrl+C)")
     finally:
         if rec_path is not None:               # a recording still running is kept
-            stop_recording(rec, rec_path, rec_view)
+            stop_recording(rec, rec_path, rec_view, rec_times, stamp)
         cap.release()
         if writer is not None:
             print("wrote", writer.close())

@@ -81,6 +81,9 @@ def find_blobs(img: np.ndarray, colors: dict, region: np.ndarray | None = None, 
         kc = k if not c.get("open_ksize") else cv2.getStructuringElement(
             cv2.MORPH_ELLIPSE, (int(c["open_ksize"]), int(c["open_ksize"])))   # e.g. white ball: wipe the lines
         m = cv2.morphologyEx(m, cv2.MORPH_OPEN, kc)
+        if c.get("close_ksize"):           # ball: join the pieces of a perforated / half-shaded ball
+            kk = int(c["close_ksize"])
+            m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kk, kk)))
         n, lab, stats, cents = cv2.connectedComponentsWithStats(m, connectivity=8)
         blobs = []
         for i in range(1, n):
@@ -385,6 +388,11 @@ class TabletopSession:
         if self.colors.get("ball", {}).get("remove_lines"):
             self.ball_kernel = self.line_removal_kernel()
             self.colors["ball"]["open_ksize"] = self.ball_kernel["ksize"]
+        frac = cfg.get("ball_close_frac", 0.0)
+        if frac and "ball" in self.colors:
+            ball_px = min(self.expected_ball(np.array([x, y]))[1] for x in (0.0, 52.5, 105.0) for y in (0.0, 68.0))
+            if np.isfinite(ball_px) and frac * ball_px >= 3:
+                self.colors["ball"]["close_ksize"] = int(frac * ball_px) | 1
         self.grid = PitchGrid(1.0)
         self.heat: dict = {}
         self.paths: dict = {}
@@ -462,6 +470,8 @@ class TabletopSession:
                 wlo, whi = self.cfg.get("ball_width_range", [0.4, 2.0])
                 if max(bw, bh) / max(min(bw, bh), 1) > self.cfg.get("ball_max_aspect", 3.0):
                     continue
+                if b.area / (bw * bh) < self.cfg.get("ball_min_fill", 0.0):   # a disc fills ~0.79 of its box;
+                    continue                                                  # fingers / hand pieces much less
                 if np.isfinite(ew) and ew > 0 and not wlo <= bw / ew <= whi:
                     continue
             a = exp(g)[0]

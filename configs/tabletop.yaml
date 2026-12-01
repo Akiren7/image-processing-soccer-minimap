@@ -101,6 +101,10 @@ live:
   ball_area_range: [0.3, 3.0]
   ball_width_range: [0.4, 2.0]   # blob width / expected ball width (white paper border strips are far wider)
   ball_max_aspect: 3.0           # bounding-box elongation (a rolling ball blurs a little, a strip a lot)
+  ball_close_frac: 0.5           # closing kernel = this x smallest expected ball width: joins the pieces of a
+                                 # perforated / half-shaded ball (1 Dec recordings: tracked 0.79 -> 0.90)
+  ball_min_fill: 0.0             # blob area / box area; 0.45-0.65 dropped real (holed) balls more than hand
+                                 # pieces on the 1 Dec recordings -> off
   # white ball: opening kernel = clip(line_factor x printed line width near the camera,
   #                                   <= kernel_max_frac x ball width on the far touchline), in px
   line_kernel_factor: 1.6

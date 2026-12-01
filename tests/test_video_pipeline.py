@@ -41,3 +41,17 @@ def test_frame_counts_rescale_to_processing_fps():
     assert vp._frames(25, 10) == 10
     assert vp._frames(2, 10) == 1
     assert vp._frames(10, 25) == 10
+
+
+def test_retime_changes_the_frame_rate_not_the_frames(tmp_path):
+    from soccer_minimap.videoio import retime
+
+    path = tmp_path / "rec.mp4"
+    w = H264Writer(path, 30.0, (160, 90))
+    for i in range(30):
+        w.write(np.full((90, 160, 3), i * 8, np.uint8))
+    w.close()
+    retime(path, 30.0, 12.0)                            # frames arrived at 12 fps
+    info = vp.probe(path)
+    assert abs(info["fps"] - 12) < 0.5 and abs(info["duration"] - 2.5) < 0.2
+    assert len(list(vp.read_frames(path, fps=12, width=160, start_s=0, max_s=None))) >= 29   # fps rounding

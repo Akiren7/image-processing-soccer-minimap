@@ -40,3 +40,25 @@ class H264Writer:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(self.tmp), str(self.path))
         return self.path
+
+
+def retime(path, fps_written: float, fps_real: float) -> Path:
+    """Fix the frame rate of a finished video in place without re-encoding (ffmpeg -itsscale,
+    stream copy). Used when frames were written at a nominal rate (e.g. 30) but arrived slower
+    (the live tabletop loop runs at 8-17 fps), so the video plays at the real speed."""
+    import subprocess
+
+    import imageio_ffmpeg
+
+    path = Path(path)
+    if fps_real <= 0 or abs(fps_written / fps_real - 1.0) < 0.01:
+        return path
+    tmp = Path(tempfile.mkdtemp())
+    src, dst = tmp / ("in" + path.suffix), tmp / ("out" + path.suffix)
+    shutil.copy(path, src)
+    cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-itsscale", f"{fps_written / fps_real:.6f}",
+           "-i", str(src), "-c", "copy", "-movflags", "+faststart", str(dst)]
+    subprocess.run(cmd, check=True)
+    shutil.move(str(dst), str(path))
+    shutil.rmtree(tmp, ignore_errors=True)
+    return path
