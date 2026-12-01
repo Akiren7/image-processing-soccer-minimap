@@ -5,3 +5,9 @@
 drive:
   detector_gsr_best.pt: 1A49JX2TRupU9aoQSkeQ4QQTZY11Xfygb   # notebooks/03b_train_detector.ipynb, best epoch 15 of 25
   # keypoints_gsr_best.pt: <file id>                        # notebooks/02b_train_keypoints.ipynb (not trained yet)
+
+# Demo media for notebook 05 (our own tabletop recordings, no dataset licence involved), fetched by
+# src/soccer_minimap/downloads.py -> resolve_media into data/demo_samples/tabletop/.
+media:
+  # tabletop_demo.mp4: <file id>          # raw camera recording (scripts/tabletop_live.py, key v)
+  # tabletop_demo_times.csv: <file id>    # its frame times (written next to the recording)

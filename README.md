@@ -74,8 +74,8 @@ shown one by one.
 | [02b_train_keypoints](notebooks/02b_train_keypoints.ipynb) | Training the M2 pitch keypoint model (YOLO-pose) on labels generated from SoccerNet-GSR ground-truth homographies (`TRAIN = False` downloads weights) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Akiren7/image-processing-soccer-minimap/blob/main/notebooks/02b_train_keypoints.ipynb) |
 | [03_detection_teams_minimap](notebooks/03_detection_teams_minimap.ipynb) | Detection, tracking, team assignment, ball tracking, minimap, heatmaps and distance on a clip | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Akiren7/image-processing-soccer-minimap/blob/main/notebooks/03_detection_teams_minimap.ipynb) |
 | [03b_train_detector](notebooks/03b_train_detector.ipynb) | Fine-tuning YOLO on SoccerNet-GSR (player / goalkeeper / referee / ball) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Akiren7/image-processing-soccer-minimap/blob/main/notebooks/03b_train_detector.ipynb) |
-| [04_evaluation](notebooks/04_evaluation.ipynb) | Evaluation: M1 vs M2 by view type, smoothing, detector comparison *(in progress)* | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Akiren7/image-processing-soccer-minimap/blob/main/notebooks/04_evaluation.ipynb) |
-| [05_tabletop_demo](notebooks/05_tabletop_demo.ipynb) | Tabletop demo on a recorded video, same algorithm as the live mode *(coming)* | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Akiren7/image-processing-soccer-minimap/blob/main/notebooks/05_tabletop_demo.ipynb) |
+| [04_evaluation](notebooks/04_evaluation.ipynb) | Evaluation: all result tables in one place (M1, M1 vs M2 by view type, smoothing, detectors, teams, ball, distance, runtime) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Akiren7/image-processing-soccer-minimap/blob/main/notebooks/04_evaluation.ipynb) |
+| [05_tabletop_demo](notebooks/05_tabletop_demo.ipynb) | Tabletop demo on a recorded video, same code as the live mode: consensus calibration, camera from H, HSV + morphology, expected-size gate, ball Kalman filter; ablation on hand-labelled frames | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Akiren7/image-processing-soccer-minimap/blob/main/notebooks/05_tabletop_demo.ipynb) |
 
 ## Demos
 
@@ -131,6 +131,15 @@ python scripts/tabletop_live.py --camera 0        # live minimap, heatmaps and d
 python scripts/tabletop_live.py --camera 0 --bw --scale 400   # black-and-white A4 print at 1:400
 python scripts/tabletop_live.py --video table.mp4 --out table_minimap.mp4   # recorded video instead of the camera
 ```
+
+Key `v` in the live demo records the raw camera frames and their exact times (`tabletop_rec_<time>.mp4` +
+`tabletop_rec_<time>_times.csv` in `results/videos/`); the loop runs slower than the camera, so speeds need the real
+frame times. `notebooks/05_tabletop_demo.ipynb` replays such a recording in Colab.
+
+On the demo recording of the A2 print (297 frames, every 10th labelled by hand,
+`results/tables/tabletop_ball_labels_rec_1796149074.csv`), the ball is found in 92 % of the frames where it lies free
+with precision 1.00; without the expected-size gate precision falls to 0.76 (the hand is taken for the ball).
+Segmentation, gates and tracking take about 45 ms per frame on a laptop CPU.
 
 ## Data
 
