@@ -78,7 +78,9 @@ def find_blobs(img: np.ndarray, colors: dict, region: np.ndarray | None = None, 
         m = colour_mask(hsv, c["ranges"])
         if region is not None:
             m &= region
-        m = cv2.morphologyEx(m, cv2.MORPH_OPEN, k)
+        kc = k if not c.get("open_ksize") else cv2.getStructuringElement(
+            cv2.MORPH_ELLIPSE, (int(c["open_ksize"]), int(c["open_ksize"])))   # e.g. white ball: wipe the lines
+        m = cv2.morphologyEx(m, cv2.MORPH_OPEN, kc)
         n, lab, stats, cents = cv2.connectedComponentsWithStats(m, connectivity=8)
         blobs = []
         for i in range(1, n):
@@ -312,21 +314,37 @@ class BallSpeed:
         return self.x[:2].copy(), float(np.hypot(*self.x[2:]))
 
 
-def load_live_config(tab: dict | None = None, colors_file: str | Path | None = None) -> dict:
-    """configs/tabletop.yaml -> live, with the colour override file (if it exists) merged in.
-    The override file holds `colors: {red: {ranges, min_area, max_area}, ...}` as written by
-    scripts/tabletop_colors.py; colours missing there keep the defaults."""
+def load_live_config(tab: dict | None = None, colors_file: str | Path | None = None,
+                     ball_color: str | None = None) -> dict:
+    """configs/tabletop.yaml -> live, with the ball colour preset (`ball_presets`, orange / white)
+    copied into colors.ball and the colour override file (if it exists) merged in. The override
+    file holds `colors: {red: {...}, blue: {...}, ball_orange: {...}, ball_white: {...}}` as written
+    by scripts/tabletop_colors.py (an old plain `ball` entry counts as orange); colours missing
+    there keep the defaults."""
     import yaml
 
     from ..config import REPO_ROOT, load_config
 
     tab = tab if tab is not None else load_config("tabletop")
     live = dict(tab["live"])
+    live["colors"] = dict(live["colors"])
+    ball_color = ball_color or live.get("ball_color", "orange")
+    presets = live.get("ball_presets") or {}
+    if ball_color in presets:
+        live["colors"]["ball"] = dict(presets[ball_color])
+    elif "ball" not in live["colors"]:
+        raise ValueError(f"unknown ball colour {ball_color!r} (configs/tabletop.yaml -> live.ball_presets)")
+    live["ball_color"] = ball_color
     path = Path(colors_file) if colors_file else Path(live.get("colors_file", "configs/tabletop_colors.yaml"))
     if not path.is_absolute():
         path = REPO_ROOT / path
     if path.exists():
-        over = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("colors", {})
+        over = dict((yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("colors", {}))
+        legacy = over.pop("ball", None)
+        mine = over.pop(f"ball_{ball_color}", legacy if ball_color == "orange" else None)
+        over = {k: v for k, v in over.items() if not k.startswith("ball_")}
+        if mine:
+            over["ball"] = mine
         live["colors"] = {k: {**live["colors"].get(k, {}), **over.get(k, {})} for k in {**live["colors"], **over}}
         live["_colors_from"] = str(path)
     return live
@@ -362,6 +380,11 @@ class TabletopSession:
                                         cfg.get("pawn_tentative_missing", 2)) for c in cfg["pawn_colors"]}
         self.ball = BallSpeed(**cfg.get("ball_kalman", {}))
         self.ball_rejects = 0
+        self.colors = {k: dict(v) for k, v in cfg["colors"].items()}
+        self.ball_kernel = None
+        if self.colors.get("ball", {}).get("remove_lines"):
+            self.ball_kernel = self.line_removal_kernel()
+            self.colors["ball"]["open_ksize"] = self.ball_kernel["ksize"]
         self.grid = PitchGrid(1.0)
         self.heat: dict = {}
         self.paths: dict = {}
@@ -390,6 +413,27 @@ class TabletopSession:
     def expected_ball(self, ground_xy) -> tuple[float, float]:
         return silhouette(self.P, sphere_points(ground_xy, self.ball_r, self.up))
 
+    def line_removal_kernel(self) -> dict:
+        """Opening kernel (px) for a white ball: wider than a printed line where lines look widest
+        (near the camera) and narrower than the ball where it looks smallest (far touchline), so the
+        opening wipes the lines and keeps the ball."""
+        lw = self.cfg.get("line_width_mm", 3.0) * self.scale / 1000.0       # paper mm -> pitch m
+        near_y = 68.0 if self.cam_xy[1] > 34 else 0.0
+        far_y = 68.0 - near_y
+        pairs = [((52.5, near_y - lw / 2), (52.5, near_y + lw / 2)),        # touchline: width along y
+                 ((-lw / 2, near_y), (lw / 2, near_y)), ((105 - lw / 2, near_y), (105 + lw / 2, near_y))]
+        line_px = 0.0
+        for a, b in pairs:
+            q = project_points(self.P, np.array([[*a, 0.0], [*b, 0.0]]))
+            if np.isfinite(q).all():
+                line_px = max(line_px, float(np.linalg.norm(q[0] - q[1])))
+        ball_px = min(self.expected_ball(np.array([x, far_y]))[1] for x in (0.0, 52.5, 105.0))
+        k = max(5.0, self.cfg.get("line_kernel_factor", 1.6) * line_px)
+        k_max = self.cfg.get("kernel_max_frac", 0.7) * ball_px if np.isfinite(ball_px) else k
+        ok = k <= k_max
+        k = int(min(k, k_max)) | 1                                          # odd
+        return {"ksize": max(k, 3), "line_px": line_px, "ball_px": ball_px, "ok": ok}
+
     def _gate(self, blobs, kind):
         """Merge fragments, then keep blobs whose area is within the configured range of the
         expected area at their ground point. Returns [(blob, ground, area ratio)]."""
@@ -412,6 +456,14 @@ class TabletopSession:
                 continue
             if pawn and not (-m <= g[0] <= 105 + m and -m <= g[1] <= 68 + m):
                 continue
+            if not pawn:                           # a ball is round and about as wide as expected there:
+                bw, bh = b.bbox[2] - b.bbox[0] + 1, b.bbox[3] - b.bbox[1] + 1   # drops strips of white paper
+                ew = exp(g)[1]                     # border or the lines (white ball) of the right area
+                wlo, whi = self.cfg.get("ball_width_range", [0.4, 2.0])
+                if max(bw, bh) / max(min(bw, bh), 1) > self.cfg.get("ball_max_aspect", 3.0):
+                    continue
+                if np.isfinite(ew) and ew > 0 and not wlo <= bw / ew <= whi:
+                    continue
             a = exp(g)[0]
             ratio = b.area / a if a > 0 else np.nan
             if lo <= ratio <= hi:
@@ -422,7 +474,7 @@ class TabletopSession:
     def step(self, img: np.ndarray, t: float) -> TabletopState:
         dt = 0.0 if self.t_prev is None else min(t - self.t_prev, 0.5)
         self.t_prev = t
-        raw = find_blobs(img, self.cfg["colors"], self.region)
+        raw = find_blobs(img, self.colors, self.region)
         st = TabletopState(raw_blobs=raw)
         ball_boxes = [b.bbox for b in raw.get("ball", [])]
 
@@ -496,6 +548,15 @@ def bounds_from_ranges(ranges) -> tuple[int, int, int, int, int, int]:
         if a[0][0] == 0 and b[1][0] == 179:
             return b[0][0], a[1][0], lo[1], hi[1], lo[2], hi[2]
     return lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]
+
+
+def fit_white_bounds(samples, s_tol: int = 25, v_tol: int = 40, v_min: int = 120) -> tuple[int, int, int, int, int, int]:
+    """HSV box for a white object: any hue, saturation up to the highest sample + s_tol, value
+    from the lowest sample - v_tol (kept above v_min so grey paper and shadows stay out)."""
+    smp = np.asarray(samples, float).reshape(-1, 3)
+    s_hi = int(min(255, smp[:, 1].max() + s_tol))
+    v_lo = int(max(v_min, smp[:, 2].min() - v_tol))
+    return 0, 179, 0, s_hi, v_lo, 255
 
 
 def fit_hsv_bounds(samples, h_tol: int = 8, s_tol: int = 60, v_tol: int = 80, s_min: int = 60,

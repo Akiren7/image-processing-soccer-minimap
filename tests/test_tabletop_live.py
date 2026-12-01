@@ -4,11 +4,12 @@ import cv2
 import numpy as np
 
 from soccer_minimap.config import load_config
-from soccer_minimap.live.tabletop import TabletopSession, find_blobs, pitch_region
+from soccer_minimap.live.tabletop import TabletopSession, find_blobs, load_live_config, pitch_region
 from soccer_minimap.pitch import MinimapRenderer, PitchTemplate
 
 W, HH, SCALE = 1280, 720, 200.0
-CFG = load_config("tabletop")["live"]
+NO_FILE = "configs/__no_colour_file__.yaml"                    # ignore a local tuned colour file
+CFG = load_live_config(colors_file=NO_FILE)
 
 
 def camera():
@@ -29,7 +30,7 @@ def project(cam, X):
     return x[:, :2] / x[:, 2:]
 
 
-def render(cam, pawns, ball=None):
+def render(cam, pawns, ball=None, ball_bgr=(0, 140, 255)):
     """pawns: list of (colour, (x, y)) in pitch m; ball: (x, y) ground position."""
     K, R, C = cam
     Hp2i = K @ np.column_stack([R[:, 0], R[:, 1], -R @ C])          # pitch plane -> image
@@ -47,7 +48,7 @@ def render(cam, pawns, ball=None):
     if ball is not None:
         r_m = CFG["ball_diameter_mm"] / 2 * SCALE / 1000
         c, edge = project(cam, [[ball[0], ball[1], r_m], [ball[0] + r_m, ball[1], r_m]])
-        cv2.circle(img, tuple(np.round(c).astype(int)), int(round(np.linalg.norm(edge - c))), (0, 140, 255), -1)
+        cv2.circle(img, tuple(np.round(c).astype(int)), int(round(np.linalg.norm(edge - c))), ball_bgr, -1)
     return img, np.linalg.inv(Hp2i)
 
 
@@ -184,6 +185,30 @@ def test_hsv_helpers():
 def test_colour_override_file(tmp_path):
     f = tmp_path / "colors.yaml"
     f.write_text("colors:\n  ball:\n    ranges: [[[5, 100, 100], [15, 255, 255]]]\n    min_area: 99\n", encoding="utf-8")
-    live = load_live_config(colors_file=f)
+    live = load_live_config(colors_file=f)                  # an old plain "ball" entry = orange
     assert live["colors"]["ball"]["min_area"] == 99 and live["colors"]["ball"]["max_area"] == CFG["colors"]["ball"]["max_area"]
     assert live["colors"]["red"] == CFG["colors"]["red"]
+
+
+def test_white_ball_on_the_lines():
+    """A white ball on the halfway line at the centre spot: the opening wipes the lines, keeps the ball."""
+    cam = camera()
+    live = load_live_config(colors_file=NO_FILE, ball_color="white")
+    live["line_width_mm"] = 3.0
+    pos = np.array([52.5, 34.0])
+    img, H = render(cam, [("red", (20.0, 20.0))], ball=pos, ball_bgr=(245, 245, 245))
+    sess = TabletopSession(H, (W, HH), live, SCALE)
+    assert sess.ball_kernel["ok"] and sess.ball_kernel["ksize"] >= 5
+    st = sess.step(img, 0.0)
+    assert st.ball_measured and np.linalg.norm(st.ball - pos) < 1.0
+    plain = {"ball": {k: v for k, v in live["colors"]["ball"].items() if k != "open_ksize"}}
+    lines = find_blobs(img, plain, sess.region)["ball"]
+    assert lines[0].area > 3 * sess.expected_ball(pos)[0]   # without the opening the lines are one big blob
+
+
+def test_ball_colour_file_entries(tmp_path):
+    f = tmp_path / "colors.yaml"
+    f.write_text("colors:\n  ball_orange:\n    min_area: 11\n  ball_white:\n    min_area: 22\n", encoding="utf-8")
+    assert load_live_config(colors_file=f)["colors"]["ball"]["min_area"] == 11
+    white = load_live_config(colors_file=f, ball_color="white")["colors"]["ball"]
+    assert white["min_area"] == 22 and white["remove_lines"]

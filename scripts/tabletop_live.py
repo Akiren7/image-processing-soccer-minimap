@@ -12,6 +12,8 @@ Without a window (Colab, recorded video): --no-window --out results/videos/table
 usage:
   python scripts/tabletop_live.py --camera 0
   python scripts/tabletop_live.py --camera 1 --bw --scale 400     (black-and-white A4 home print)
+  python scripts/tabletop_live.py --camera 1 --scale 300           (A3 print, 1:300)
+  python scripts/tabletop_live.py --camera 1 --ball-color white    (white table-tennis ball)
 Colours: tune them with scripts/tabletop_colors.py first; it writes configs/tabletop_colors.yaml,
 which overrides configs/tabletop.yaml -> live.colors (delete the file to go back to the defaults).
   python scripts/tabletop_live.py --video my_recording.mp4 --no-window --out results/videos/tabletop_out.mp4
@@ -153,15 +155,21 @@ def main():
     ap.add_argument("--bw", action="store_true", help="black-and-white print: grey instead of green pitch mask")
     ap.add_argument("--scale", type=float, default=None, help="print scale 1:N (default configs/tabletop.yaml: 200 = A2; "
                     "400 for the A4 test print)")
+    ap.add_argument("--ball-color", choices=["orange", "white"], default=None,
+                    help="ball colour (default configs/tabletop.yaml -> live.ball_color: orange)")
     ap.add_argument("--ball-mm", type=float, default=None, help="ball diameter in mm (default 40, table tennis)")
     ap.add_argument("--colors", default=None, help="colour override yaml (default configs/tabletop_colors.yaml if it exists)")
     args = ap.parse_args()
 
     tab = load_config("tabletop")
-    live = load_live_config(tab, args.colors)
+    live = load_live_config(tab, args.colors, args.ball_color)
     if args.ball_mm:
         live["ball_diameter_mm"] = args.ball_mm
     scale = args.scale or tab["scale"]
+    # printed line width of the preset with this scale (white ball: the lines are wiped by an opening)
+    live["line_width_mm"] = next((pr["line_width_mm"] for pr in tab["print"]["presets"].values()
+                                  if float(pr["scale"]) == float(scale)), 3.0)
+    print(f"ball colour: {live['ball_color']}")
     print(f"scale 1:{scale:.0f}, ball {live['ball_diameter_mm']:.0f} mm, colours from",
           live.get("_colors_from", "configs/tabletop.yaml"))
     cfg_m1, _ = m1_config("tabletop")
@@ -186,8 +194,17 @@ def main():
               "in view, 45-60 degrees, ruler side), press c to retry")
         return res
 
+    def new_session(H):
+        s = TabletopSession(H, (args.width, args.height), live, scale)
+        if s.ball_kernel:
+            k = s.ball_kernel
+            print(f"white ball: line-removal kernel {k['ksize']} px (line {k['line_px']:.1f} px near, "
+                  f"ball {k['ball_px']:.0f} px far)" + ("" if k["ok"] else
+                  "  WARNING: ball too small next to the lines - raise the camera or bring it closer"))
+        return s
+
     res = grab_calibration()
-    sess = TabletopSession(res["H"], (args.width, args.height), live, scale) if res else None
+    sess = new_session(res["H"]) if res else None
     team, writer, rec_path, rec_view, trail, cache = "red", None, None, None, [], {}
     out_path = Path(args.out) if args.out else None
     t0, n, last = time.time(), 0, time.time()
@@ -224,9 +241,9 @@ def main():
                 break
             if key == ord("c"):
                 res = grab_calibration()
-                sess = TabletopSession(res["H"], (args.width, args.height), live, scale) if res else None
+                sess = new_session(res["H"]) if res else None
             if key == ord("r") and sess is not None:
-                sess = TabletopSession(sess.H, (args.width, args.height), live, scale)
+                sess = new_session(sess.H)
                 trail = []
             if key == ord("t"):
                 team = "blue" if team == "red" else "red"

@@ -18,6 +18,11 @@ print:
       scale: 200           # pitch 525 x 340 mm
       line_width_mm: 3.0   # real lines (12 cm) would be 0.6 mm at 1:200 -> invisible to a camera
       margin_mm: 8         # unprinted paper border (printers cannot print to the edge)
+    A3:                    # fallback demo print if no A2 printer is found (420 x 297 mm)
+      paper_mm: [420, 297]
+      scale: 300           # pitch 350 x 226.7 mm (1:250 would be 420 mm long: does not fit)
+      line_width_mm: 2.5
+      margin_mm: 8
     A4:                    # home test print
       paper_mm: [297, 210]
       scale: 400           # pitch 262.5 x 170 mm
@@ -64,10 +69,19 @@ live:
       ranges: [[[100, 120, 50], [130, 255, 255]]]
       min_area: 40
       max_area: 100000
-    ball:                        # orange table-tennis ball; high saturation keeps skin out
+  # The ball colour is chosen at start (tabletop_live.py / tabletop_colors.py --ball-color); its
+  # entry is copied into colors.ball. The colour file stores tuned ranges as ball_orange / ball_white.
+  ball_color: orange
+  ball_presets:
+    orange:                      # orange table-tennis ball; high saturation keeps skin out
       ranges: [[[9, 150, 120], [22, 255, 255]]]
       min_area: 20
       max_area: 100000           # a 40 mm ball 15 cm from a low phone camera is ~60k px (A4 test, 28 Nov)
+    white:                       # white table-tennis ball: unsaturated and bright, like the printed lines,
+      ranges: [[[0, 0, 170], [179, 60, 255]]]   # so the lines are removed by a morphological opening whose
+      min_area: 20                              # kernel is wider than a line but narrower than the ball
+      max_area: 100000                          # (sized from the homography, see remove_lines below)
+      remove_lines: true
   colors_file: configs/tabletop_colors.yaml   # optional override of `colors` (scripts/tabletop_colors.py writes it)
   region_margin_m: 6.0           # colour pixels are searched on the printed pitch + this margin
   # Expected size: a pawn is a cylinder of this footprint and height, the ball a sphere (paper mm;
@@ -85,6 +99,12 @@ live:
   pawn_tentative_missing: 2      # an unconfirmed track dies after this many misses
   ball_diameter_mm: 40           # table-tennis ball (paper millimetres; tabletop_live.py --ball-mm)
   ball_area_range: [0.3, 3.0]
+  ball_width_range: [0.4, 2.0]   # blob width / expected ball width (white paper border strips are far wider)
+  ball_max_aspect: 3.0           # bounding-box elongation (a rolling ball blurs a little, a strip a lot)
+  # white ball: opening kernel = clip(line_factor x printed line width near the camera,
+  #                                   <= kernel_max_frac x ball width on the far touchline), in px
+  line_kernel_factor: 1.6
+  kernel_max_frac: 0.7
   ball_gate_mm: 60               # a ball blob farther than this (paper mm) from the prediction is ignored ...
   ball_reacquire: 3              # ... unless that happens this many frames in a row (it really moved)
   ball_kalman: {q: 50.0, r: 0.25, max_gap_s: 0.5}

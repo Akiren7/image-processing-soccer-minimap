@@ -21,6 +21,7 @@ if the hand / skin shows up as red or ball), press s.
 
 usage:
   python scripts/tabletop_colors.py --camera 1
+  python scripts/tabletop_colors.py --camera 1 --ball-color white     (tune the white ball; saved separately)
   python scripts/tabletop_colors.py --video results/videos/tabletop_rec_1795881164.mp4
   python scripts/tabletop_colors.py --image photo.jpg
   python scripts/tabletop_colors.py --video rec.mp4 --frame 120 --snapshot results/debug/tabletop/colors.png  (no window)
@@ -41,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from soccer_minimap.config import REPO_ROOT, load_config  # noqa: E402
 from soccer_minimap.io import imread, imwrite  # noqa: E402
 from soccer_minimap.live.tabletop import (bounds_from_ranges, colour_mask, find_blobs, fit_hsv_bounds,  # noqa: E402
+                                          fit_white_bounds,
                                           load_live_config, ranges_from_bounds)
 from tabletop_live import open_source  # noqa: E402  (same camera capture as the live demo)
 
@@ -92,8 +94,17 @@ def render(frame: np.ndarray, st: State) -> np.ndarray:
     return np.vstack([np.hstack([top, panels[0]]), np.hstack([panels[1], panels[2]])])
 
 
-def save(st: State, path: Path) -> None:
-    data = {"colors": {c: {"ranges": ranges_from_bounds(*st.bounds[c]), "min_area": st.min_area[c]} for c in COLOURS}}
+def save(st: State, path: Path, ball_color: str = "orange") -> None:
+    """Writes red / blue and the ball as ball_<colour>; entries of the other ball colour already
+    in the file are kept (orange and white can both be tuned)."""
+    old = {}
+    if path.exists():
+        old = dict((yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("colors", {}))
+        if "ball" in old:                                   # old files: plain "ball" = orange
+            old.setdefault("ball_orange", old.pop("ball"))
+    new = {("ball_" + ball_color if c == "ball" else c): {"ranges": ranges_from_bounds(*st.bounds[c]),
+                                                          "min_area": st.min_area[c]} for c in COLOURS}
+    data = {"colors": {**old, **new}}
     head = ("# Written by scripts/tabletop_colors.py: overrides configs/tabletop.yaml -> live.colors\n"
             "# (HSV in OpenCV units, H 0-179; min_area in px at 1280 x 720). Delete to use the defaults.\n")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -111,11 +122,16 @@ def main():
     ap.add_argument("--frame", type=int, default=0, help="start frame of a video")
     ap.add_argument("--out", default=None, help="colour file to write (default: live.colors_file, "
                     "configs/tabletop_colors.yaml)")
+    ap.add_argument("--ball-color", choices=["orange", "white"], default=None,
+                    help="which ball to tune (default configs/tabletop.yaml -> live.ball_color)")
     ap.add_argument("--snapshot", default=None, help="render one frame to this png and exit (no window)")
     args = ap.parse_args()
 
     tab = load_config("tabletop")
-    live = load_live_config(tab)
+    live = load_live_config(tab, ball_color=args.ball_color)
+    ball_color = live["ball_color"]
+    print("ball colour:", ball_color, "(white: the printed lines also light up here; the live mode wipes them "
+          "with an opening sized from the calibration)" if ball_color == "white" else "")
     out = Path(args.out) if args.out else REPO_ROOT / tab["live"].get("colors_file", "configs/tabletop_colors.yaml")
     st = State(live)
     print("colours from", live.get("_colors_from", "configs/tabletop.yaml"))
@@ -196,7 +212,8 @@ def main():
             st.msg = f"selected {st.sel}: click it on the lit and the shaded side, then a"
         if key == ord("a"):
             if st.samples[st.sel]:
-                st.bounds[st.sel] = list(fit_hsv_bounds(st.samples[st.sel]))
+                fit = fit_white_bounds if (st.sel == "ball" and ball_color == "white") else fit_hsv_bounds
+                st.bounds[st.sel] = list(fit(st.samples[st.sel]))
                 sync_bars()
                 st.msg = f"{st.sel}: box fitted to {len(st.samples[st.sel])} samples"
             else:
@@ -207,7 +224,7 @@ def main():
         if key == ord(" "):
             paused = not paused or bool(args.image)
         if key == ord("s"):
-            save(st, out)
+            save(st, out, ball_color)
             st.msg = f"saved {out.name}"
     if cap is not None:
         cap.release()
