@@ -108,6 +108,7 @@ def main() -> None:
         ms1 = cfg["m1"]["matching"]["min_score"]
         m1["ok"] = m1["score"] >= ms1
         m1.loc[~m1.ok, ["player_err_m", "grid_err_m"]] = np.nan     # M1 rows store the best H even if rejected
+        m1 = m1.drop(columns=["visible_fraction", "view"], errors="ignore")   # newer M1 tables have them
         m1 = m1.merge(df[["clip", "frame", "visible_fraction", "view"]], on=["clip", "frame"], how="inner")
         tables.insert(0, summary_table(m1, "M1"))
     res = pd.concat(tables, ignore_index=True)
