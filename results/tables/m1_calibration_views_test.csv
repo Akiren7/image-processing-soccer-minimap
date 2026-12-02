@@ -1,0 +1,4 @@
+view,frames,completeness,success_2m,wrong_5m_of_accepted,player_err_mean,player_err_median,grid_err_mean,grid_err_median,ref_player_err,ms_per_frame
+close,17.0,0.647,0.294,0.545,4.244,1.854,5.174,6.229,0.302,1045.578
+medium,116.0,0.819,0.802,0.011,1.188,0.374,1.321,0.401,0.432,1412.074
+wide,26.0,0.538,0.5,0.0,0.854,0.694,1.117,0.861,0.459,757.693
