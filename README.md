@@ -135,6 +135,9 @@ python scripts/tabletop_live.py --video table.mp4 --out table_minimap.mp4   # re
 Key `v` in the live demo records the raw camera frames and their exact times (`tabletop_rec_<time>.mp4` +
 `tabletop_rec_<time>_times.csv` in `results/videos/`); the loop runs slower than the camera, so speeds need the real
 frame times. `notebooks/05_tabletop_demo.ipynb` replays such a recording in Colab.
+`scripts/tabletop_validate.py` checks a recording against a ruler without a stopwatch: it finds the periods in
+which the ball lies still and the rolls between them, and compares them with measured points (`--points "x,y; ..."`,
+paper mm) or a measured roll distance (`--roll-mm`).
 
 On the demo recording of the A2 print (297 frames, every 10th labelled by hand,
 `results/tables/tabletop_ball_labels_rec_1796149074.csv`), the ball is found in 92 % of the frames where it lies free
