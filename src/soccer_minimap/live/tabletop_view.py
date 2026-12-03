@@ -36,9 +36,33 @@ def calibrate(frames, cfg, tpl, agree_m: float = 2.0, return_all: bool = False):
     return (res[best], allres) if return_all else res[best]
 
 
-def draw(frame, H, st, sess, renderer, tpl, team, fps_txt, trail, cache):
-    """Camera image (projected pitch lines, accepted / rejected colour blobs) next to the minimap,
-    the selected team's heatmap and a text panel (ball speed, distance per pawn)."""
+def heatmap_panels(sess, renderer, style: dict | None = None) -> dict:
+    """Time-weighted heatmaps of the session: one per pawn colour (all ids of that colour) and one of
+    the ball (frames where it was measured). Returns {"red": img, "blue": img, "ball": img}."""
+    hs = style if style is not None else load_config("pitch").get("heatmap", {})
+    sig = hs.get("sigma_cells", 1.0)
+    out = {}
+    for colour in sess.cfg["pawn_colors"]:
+        keys = [k for k in sess.heat if k[0] == colour]
+        total = sum(sess.heat[k].counts for k in keys) if keys else np.zeros((sess.grid.ny, sess.grid.nx))
+        out[colour] = render_heatmap(cv2.GaussianBlur(total, (0, 0), sig) if keys else total, renderer, hs)
+    b = sess.ball_heat.counts
+    out["ball"] = render_heatmap(cv2.GaussianBlur(b, (0, 0), sig) if b.any() else b, renderer, hs)
+    return out
+
+
+def _tile(img, title, w, h, title_h=24):
+    t = np.full((h + title_h, w, 3), 25, np.uint8)
+    t[title_h:] = cv2.resize(img, (w, h))
+    cv2.putText(t, title, (6, title_h - 7), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (235, 235, 235), 1, cv2.LINE_AA)
+    return t
+
+
+def draw(frame, H, st, sess, renderer, tpl, fps_txt, trail, cache):
+    """Camera image (projected pitch lines, accepted / rejected colour blobs) next to a 2 x 2 panel:
+    minimap (pawns with ids; a hidden pawn is an outlined circle at its last position; ball and
+    trail), ball heatmap, red and blue team heatmaps (time spent per 1 m cell), and a text line
+    (ball speed, distance per pawn)."""
     # the camera is fixed: the projected pitch lines are drawn once and reused
     if cache.get("lines_H") is not H:
         blank = np.zeros_like(frame)
@@ -60,37 +84,38 @@ def draw(frame, H, st, sess, renderer, tpl, team, fps_txt, trail, cache):
     mini = renderer.draw_pitch()
     for (colour, pid), pos in st.pawns.items():
         c = tuple(np.round(renderer.to_px(pos)[0]).astype(int))
-        cv2.circle(mini, c, 9, PAWN_BGR[colour], -1, cv2.LINE_AA)
-        cv2.putText(mini, str(pid), (c[0] - 5, c[1] + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
+        hidden = (colour, pid) in st.hidden            # out of sight (hand): last position, outlined
+        cv2.circle(mini, c, 9, PAWN_BGR[colour], 2 if hidden else -1, cv2.LINE_AA)
+        cv2.putText(mini, str(pid), (c[0] - 5, c[1] + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.45,
+                    PAWN_BGR[colour] if hidden else (255, 255, 255), 1, cv2.LINE_AA)
     for a, b in zip(trail[:-1], trail[1:]):
         cv2.line(mini, *(tuple(np.round(renderer.to_px(x)[0]).astype(int)) for x in (a, b)), BALL_BGR, 2, cv2.LINE_AA)
     if st.ball is not None:
         cv2.circle(mini, tuple(np.round(renderer.to_px(st.ball)[0]).astype(int)), 7, BALL_BGR, -1, cv2.LINE_AA)
     cache["n"] = cache.get("n", 0) + 1
-    if cache["n"] % 15 == 1 or cache.get("team") != team or "heat" not in cache:   # heatmap twice a second
-        keys = [k for k in sess.heat if k[0] == team]
-        total = sum(sess.heat[k].counts for k in keys) if keys else np.zeros((sess.grid.ny, sess.grid.nx))
+    if cache["n"] % 15 == 1 or "heat" not in cache:                 # heatmaps about once a second
         hs = cache.setdefault("style", load_config("pitch").get("heatmap", {}))
-        sig = hs.get("sigma_cells", 1.0)
-        cache["heat"] = render_heatmap(cv2.GaussianBlur(total, (0, 0), sig) if keys else total, renderer, hs)
-        cache["team"] = team
+        cache["heat"] = heatmap_panels(sess, renderer, hs)
     heat = cache["heat"]
-    rw = 560
-    rh = int(renderer.size[1] * rw / renderer.size[0])
-    h = 2 * rh + 150                                   # minimap + heatmap + text lines
-    left = cv2.resize(vis, (int(vis.shape[1] * h / vis.shape[0]), h))
-    right = np.full((h, rw, 3), 25, np.uint8)
-    right[:rh] = cv2.resize(mini, (rw, rh))
-    right[rh + 30:2 * rh + 30] = cv2.resize(heat, (rw, rh))
-    cv2.putText(right, f"{team} team heatmap (time)  [t: switch]", (8, rh + 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
-                (235, 235, 235), 1, cv2.LINE_AA)
-    y = 2 * rh + 55
+    tw = 430
+    th = int(renderer.size[1] * tw / renderer.size[0])
+    ball_s = float(sess.ball_heat.counts.sum())
+    colours = list(sess.cfg["pawn_colors"])[:2]
+    top = np.hstack([_tile(mini, "minimap (outlined: pawn hidden, last position)", tw, th),
+                     _tile(heat["ball"], f"ball heatmap (time; measured {ball_s:.0f} s)", tw, th)])
+    bottom = np.hstack([_tile(heat[c], f"{c} team heatmap (time)", tw, th) for c in colours]
+                       + [np.full((th + 24, tw, 3), 25, np.uint8)] * (2 - len(colours)))
     speed = (f"{st.ball_speed * 3.6:.0f} km/h  (paper {st.ball_speed_paper:.0f} cm/s)"
              if st.ball_speed is not None else "-")
     lines = [f"ball speed (real-pitch scale): {speed}   {fps_txt}"]
     dists = [f"{c[0]}{pid}: {sess.distance((c, pid)):.0f} m" for (c, pid) in sorted(st.pawns)]
-    lines += [", ".join(dists[i:i + 4]) for i in range(0, len(dists), 4)]
-    for s in lines:
-        cv2.putText(right, s, (8, y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (235, 235, 235), 1, cv2.LINE_AA)
-        y += 22
+    lines += [("distance: " if i == 0 else "          ") + ", ".join(dists[i:i + 4]) for i in range(0, len(dists), 4)]
+    text = np.full((12 + 22 * len(lines), 2 * tw, 3), 25, np.uint8)
+    for k, s in enumerate(lines):
+        cv2.putText(text, s, (8, 20 + 22 * k), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (235, 235, 235), 1, cv2.LINE_AA)
+    right = np.vstack([top, bottom, text])
+    h = max(right.shape[0], vis.shape[0])
+    if right.shape[0] < h:
+        right = np.vstack([right, np.full((h - right.shape[0], right.shape[1], 3), 25, np.uint8)])
+    left = vis if vis.shape[0] == h else cv2.resize(vis, (int(vis.shape[1] * h / vis.shape[0]), h))
     return np.hstack([left, right])

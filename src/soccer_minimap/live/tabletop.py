@@ -68,9 +68,11 @@ def colour_mask(hsv: np.ndarray, ranges) -> np.ndarray:
     return m
 
 
-def find_blobs(img: np.ndarray, colors: dict, region: np.ndarray | None = None, open_ksize: int = 3) -> dict:
+def find_blobs(img: np.ndarray, colors: dict, region: np.ndarray | None = None, open_ksize: int = 3,
+               masks: dict | None = None) -> dict:
     """colors: {label: {"ranges": [[lo, hi], ...], "min_area": a, "max_area": b}} (areas in px).
-    Returns {label: [Blob, ...]} sorted by area (largest first)."""
+    Returns {label: [Blob, ...]} sorted by area (largest first). masks: if a dict is given, the
+    cleaned binary mask of each label is stored in it."""
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (open_ksize, open_ksize))
     out = {}
@@ -84,6 +86,8 @@ def find_blobs(img: np.ndarray, colors: dict, region: np.ndarray | None = None, 
         if c.get("close_ksize"):           # ball: join the pieces of a perforated / half-shaded ball
             kk = int(c["close_ksize"])
             m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kk, kk)))
+        if masks is not None:
+            masks[label] = m
         n, lab, stats, cents = cv2.connectedComponentsWithStats(m, connectivity=8)
         blobs = []
         for i in range(1, n):
@@ -166,43 +170,52 @@ def sphere_points(xy, radius_m: float, up: float, n: int = 64) -> np.ndarray:
     return np.array([xy[0], xy[1], up * radius_m]) + radius_m * d
 
 
-def silhouette(P: np.ndarray, X: np.ndarray) -> tuple[float, float]:
-    """(area, width) in pixels of the convex hull of the projected 3D points."""
+def silhouette(P: np.ndarray, X: np.ndarray, with_height: bool = False) -> tuple:
+    """(area, width) in pixels of the convex hull of the projected 3D points; with_height: also
+    its height (area, width, height)."""
     p = project_points(P, X)
     if not np.isfinite(p).all():
-        return float("nan"), float("nan")
+        return (float("nan"),) * (3 if with_height else 2)
     hull = cv2.convexHull(p.astype(np.float32))
-    return float(cv2.contourArea(hull)), float(np.ptp(p[:, 0]))
+    out = (float(cv2.contourArea(hull)), float(np.ptp(p[:, 0])))
+    return out + (float(np.ptp(p[:, 1])),) if with_height else out
 
 
-def merge_fragments(blobs: list, max_gap_px) -> list:
+def merge_fragments(blobs: list, max_gap_px, max_size_px=None) -> list:
     """Merge blobs whose bounding boxes are at most `max_gap_px` apart (scalar or one value per
-    blob; a pair uses the larger of its two values). Area adds up, centroid is area-weighted,
-    the bottom point is the lowest row of the union at the centroid's column."""
+    blob; a pair uses the larger of its two values), closest pairs first. `max_size_px` ((w, h),
+    or one (w, h) per blob; a pair uses the larger) caps the merged box: the pieces of one pawn
+    (head and body split by a shadow) are joined, two pawns standing close together in the image
+    are not (3 Dec recording: two red pawns one behind the other came out as one).
+    Area adds up, centroid is area-weighted, the bottom point is the lowest row of the union at
+    the centroid's column."""
     n = len(blobs)
     if n < 2:
         return list(blobs)
-    gap = np.broadcast_to(np.asarray(max_gap_px, float), (n,))
-    parent = list(range(n))
-
-    def root(i):
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    B = np.array([b.bbox for b in blobs])
-    for i in range(n):
-        for j in range(i + 1, n):
-            dx = max(B[j, 0] - B[i, 2], B[i, 0] - B[j, 2], 0.0)
-            dy = max(B[j, 1] - B[i, 3], B[i, 1] - B[j, 3], 0.0)
-            if max(dx, dy) <= max(gap[i], gap[j]):
-                parent[root(i)] = root(j)
-    groups: dict = {}
-    for i in range(n):
-        groups.setdefault(root(i), []).append(blobs[i])
+    gap = np.broadcast_to(np.asarray(max_gap_px, float), (n,)).copy()
+    lim = np.broadcast_to(np.asarray(np.inf if max_size_px is None else max_size_px, float), (n, 2)).copy()
+    box = np.array([b.bbox for b in blobs], float)
+    groups = [[i] for i in range(n)]
+    while len(groups) > 1:
+        dx = np.maximum(np.maximum(box[None, :, 0] - box[:, None, 2], box[:, None, 0] - box[None, :, 2]), 0)
+        dy = np.maximum(np.maximum(box[None, :, 1] - box[:, None, 3], box[:, None, 1] - box[None, :, 3]), 0)
+        d = np.maximum(dx, dy)
+        uw = np.maximum(box[:, None, 2], box[None, :, 2]) - np.minimum(box[:, None, 0], box[None, :, 0]) + 1
+        uh = np.maximum(box[:, None, 3], box[None, :, 3]) - np.minimum(box[:, None, 1], box[None, :, 1]) + 1
+        ok = ((d <= np.maximum(gap[:, None], gap[None, :]))
+              & (uw <= np.maximum(lim[:, None, 0], lim[None, :, 0]))
+              & (uh <= np.maximum(lim[:, None, 1], lim[None, :, 1])))
+        np.fill_diagonal(ok, False)
+        if not ok.any():
+            break
+        i, j = np.unravel_index(np.argmin(np.where(ok, d, np.inf)), d.shape)
+        i, j = min(i, j), max(i, j)
+        box[i] = [min(box[i, 0], box[j, 0]), min(box[i, 1], box[j, 1]), max(box[i, 2], box[j, 2]), max(box[i, 3], box[j, 3])]
+        gap[i], lim[i] = max(gap[i], gap[j]), np.maximum(lim[i], lim[j])
+        groups[i] += groups.pop(j)
+        box, gap, lim = np.delete(box, j, 0), np.delete(gap, j), np.delete(lim, j, 0)
     out = []
-    for g in groups.values():
+    for g in ([blobs[k] for k in grp] for grp in groups):
         if len(g) == 1:
             out.append(g[0])
             continue
@@ -230,11 +243,23 @@ class PawnTracker:
 
     A new track is tentative until it has been matched in `min_hits` frames; only then it gets a
     display id (1, 2, ... in order of confirmation) and is returned. Tentative tracks die after
-    `tentative_missing` misses, confirmed ones after `max_missing` (hand in the way)."""
+    `tentative_missing` misses, confirmed ones after `max_missing` (hand in the way).
 
-    def __init__(self, max_dist_m: float = 8.0, max_missing: int = 30, min_hits: int = 1, tentative_missing: int = 2):
+    With `roster` (the number of pawns of this colour on the table) there are never more ids than
+    that. Confirmed tracks never die: a hidden pawn stays at its last position. While all ids are
+    taken, a tentative track that has been seen `takeover_hits` times and stayed within `settle_m`
+    of where it appeared (a pawn put down, not fingers moving about) takes over the id of the
+    nearest hidden pawn (one lifted by hand and put down more than `max_dist_m` away); if every pawn
+    is in view it stays tentative. Without the roster, the 3 Dec recording (4 + 4 pawns, one minute
+    of play) handed out 15 red and 22 blue ids."""
+
+    def __init__(self, max_dist_m: float = 8.0, max_missing: int = 30, min_hits: int = 1, tentative_missing: int = 2,
+                 roster: int | None = None, takeover_hits: int | None = None, settle_m: float = 1.5):
         self.max_dist, self.max_missing = max_dist_m, max_missing
         self.min_hits, self.tentative_missing = min_hits, tentative_missing
+        self.roster = roster or None
+        self.takeover_hits = takeover_hits or 2 * min_hits
+        self.settle_m = settle_m
         self.tracks: dict[int, dict] = {}
         self.next_key = 1
         self.next_id = 1                  # next display id (confirmed tracks)
@@ -254,7 +279,8 @@ class PawnTracker:
             for a, b in zip(r, c):
                 if D[a, b] <= self.max_dist:
                     t = self.tracks[keys[a]]
-                    t.update(pos=pts[b], missing=0, seen=True, hits=t["hits"] + 1)
+                    t.update(pos=pts[b], missing=0, seen=True, hits=t["hits"] + 1,
+                             spread=max(t["spread"], float(np.linalg.norm(pts[b] - t["origin"]))))
                     used.add(b)
                     matched.add(keys[a])
         for k in keys:
@@ -263,14 +289,25 @@ class PawnTracker:
                 self.tracks[k]["seen"] = False
         for b in range(len(pts)):
             if b not in used:
-                self.tracks[self.next_key] = {"pos": pts[b], "missing": 0, "seen": True, "hits": 1, "id": None}
+                self.tracks[self.next_key] = {"pos": pts[b], "missing": 0, "seen": True, "hits": 1, "id": None,
+                                              "origin": pts[b].copy(), "spread": 0.0}
                 self.next_key += 1
-        for t in self.tracks.values():
-            if t["id"] is None and t["hits"] >= self.min_hits:
+        for k in sorted(self.tracks, key=lambda k: -self.tracks[k]["hits"]):
+            t = self.tracks.get(k)
+            if t is None or t["id"] is not None or t["hits"] < self.min_hits:
+                continue
+            n_ids = sum(1 for u in self.tracks.values() if u["id"])
+            if self.roster is None or n_ids < self.roster:
                 t["id"] = self.next_id
                 self.next_id += 1
+                continue
+            hidden = [q for q, u in self.tracks.items() if u["id"] and not u["seen"]]
+            if hidden and t["hits"] >= self.takeover_hits and t["spread"] <= self.settle_m:
+                q = min(hidden, key=lambda q: np.linalg.norm(self.tracks[q]["pos"] - t["pos"]))
+                t["id"] = self.tracks.pop(q)["id"]   # carried by hand: it is the nearest hidden pawn
+        limit = (lambda t: True) if self.roster else (lambda t: t["missing"] <= self.max_missing)
         self.tracks = {k: t for k, t in self.tracks.items()
-                       if t["missing"] <= (self.max_missing if t["id"] else self.tentative_missing)}
+                       if (limit(t) if t["id"] else t["missing"] <= self.tentative_missing)}
         return {t["id"]: t for t in self.tracks.values() if t["id"]}
 
 
@@ -356,6 +393,7 @@ def load_live_config(tab: dict | None = None, colors_file: str | Path | None = N
 @dataclass
 class TabletopState:
     pawns: dict = field(default_factory=dict)      # (colour, id) -> pitch position (confirmed pawns)
+    hidden: set = field(default_factory=set)       # keys of pawns not seen this frame (last position kept)
     ball: np.ndarray | None = None                 # filtered ball ground position
     ball_speed: float | None = None                # m/s on the real pitch scale
     ball_speed_paper: float | None = None          # cm/s on the paper
@@ -380,7 +418,9 @@ class TabletopSession:
         self.pawn_h = cfg.get("pawn_height_mm", 40) * mm
         self.pawn_margin = cfg.get("pawn_margin_mm", 10) * mm
         self.trackers = {c: PawnTracker(cfg["pawn_max_jump_m"], cfg["pawn_max_missing"], cfg.get("pawn_min_hits", 1),
-                                        cfg.get("pawn_tentative_missing", 2)) for c in cfg["pawn_colors"]}
+                                        cfg.get("pawn_tentative_missing", 2), cfg.get("pawns_per_colour"),
+                                        cfg.get("pawn_takeover_hits"), cfg.get("pawn_settle_m", 1.5))
+                         for c in cfg["pawn_colors"]}
         self.ball = BallSpeed(**cfg.get("ball_kalman", {}))
         self.ball_rejects = 0
         self.colors = {k: dict(v) for k, v in cfg["colors"].items()}
@@ -394,7 +434,8 @@ class TabletopSession:
             if np.isfinite(ball_px) and frac * ball_px >= 3:
                 self.colors["ball"]["close_ksize"] = int(frac * ball_px) | 1
         self.grid = PitchGrid(1.0)
-        self.heat: dict = {}
+        self.heat: dict = {}                               # (colour, id) -> time each pawn spent per cell
+        self.ball_heat = HeatmapAccumulator(self.grid)     # time the ball (measured) spent per cell
         self.paths: dict = {}
         self.t_prev = None
 
@@ -451,14 +492,18 @@ class TabletopSession:
         exp = self.expected_pawn if pawn else self.expected_ball
         where = (lambda b: self.pawn_ground(b.bottom)) if pawn else (lambda b: self.ball_ground(b.centroid))
         lo, hi = self.cfg.get(f"{kind}_area_range", [0.0, float("inf")])
-        frac = self.cfg.get("merge_gap", 0.3)
-        widths = []
+        frac, fmax = self.cfg.get("merge_gap", 0.3), self.cfg.get("merge_max_size", 1.5)
+        pts = pawn_points if pawn else (lambda xy, r, h, up: sphere_points(xy, r, up))
+        r, h = (self.pawn_r, self.pawn_h) if pawn else (self.ball_r, 0.0)
+        gaps, sizes = [], []
         for b in blobs:
             g = where(b)
-            w = exp(g)[1] if np.isfinite(g).all() else np.nan
-            widths.append(frac * w if np.isfinite(w) else 0.0)
+            _, w, hh = silhouette(self.P, pts(g, r, h, self.up), with_height=True) if np.isfinite(g).all() else (0, np.nan, np.nan)
+            ok = np.isfinite(w) and np.isfinite(hh)
+            gaps.append(frac * w if ok else 0.0)
+            sizes.append((fmax * w, fmax * hh) if ok else (0.0, 0.0))
         out, m = [], self.pawn_margin
-        for b in merge_fragments(blobs, widths):
+        for b in merge_fragments(blobs, gaps, sizes):
             g = where(b)
             if not np.isfinite(g).all():
                 continue
@@ -484,9 +529,9 @@ class TabletopSession:
     def step(self, img: np.ndarray, t: float) -> TabletopState:
         dt = 0.0 if self.t_prev is None else min(t - self.t_prev, 0.5)
         self.t_prev = t
-        raw = find_blobs(img, self.colors, self.region)
+        masks: dict = {}
+        raw = find_blobs(img, self.colors, self.region, masks=masks)
         st = TabletopState(raw_blobs=raw)
-        ball_boxes = [b.bbox for b in raw.get("ball", [])]
 
         # ball: size gate, then the candidate nearest to the Kalman prediction
         cands = self._gate(raw.get("ball", []), "ball")
@@ -512,32 +557,56 @@ class TabletopSession:
             st.ball = pred                                  # short gap: show the prediction
         if st.ball_speed is not None:
             st.ball_speed_paper = st.ball_speed / self.scale * 100.0
+        if st.ball_measured and st.ball is not None and dt > 0:
+            self.ball_heat.add(st.ball[None], weight=dt)
 
-        # pawns
+        # pawns. The red-orange ball also lights up the red mask (its holes, its shaded side); a red
+        # blob whose box is mostly orange (closed ball mask) is the ball, not a pawn. Measured as a pixel
+        # share rather than box overlap: the orange range also catches small specks on the bright edges
+        # of red pawns (hue 5-22), and with box overlap every red pawn counted as "on the ball"
+        # (3 Dec recording: 4 red pawns found, 0 kept).
+        orange = masks.get("ball")
+        ii = cv2.integral(orange // 255) if orange is not None and self.cfg.get("drop_on_ball", True) else None
+        share = self.cfg.get("ball_share_drop", 0.3)
         for colour in self.cfg["pawn_colors"]:
             blobs = raw.get(colour, [])
-            if self.cfg.get("drop_on_ball", True) and ball_boxes:     # the red-orange ball is not a red pawn
-                blobs = [b for b in blobs if max(overlap_fraction(b.bbox, q) for q in ball_boxes) < 0.3]
+            if ii is not None:
+                def orange_share(b):
+                    x0, y0, x1, y1 = b.bbox.astype(int)
+                    n = ii[y1 + 1, x1 + 1] - ii[y0, x1 + 1] - ii[y1 + 1, x0] + ii[y0, x0]
+                    return n / ((x1 - x0 + 1) * (y1 - y0 + 1))
+                blobs = [b for b in blobs if orange_share(b) < share]
             acc = self._gate(blobs, "pawn")
             st.blobs[colour] = [a[0] for a in acc]
             pitch = np.array([a[1] for a in acc]).reshape(-1, 2)
             for pid, tr in self.trackers[colour].update(pitch).items():
                 key = (colour, pid)
                 st.pawns[key] = tr["pos"]
+                if not tr["seen"]:
+                    st.hidden.add(key)
                 if tr["seen"] and dt > 0:
                     self.heat.setdefault(key, HeatmapAccumulator(self.grid)).add(tr["pos"][None], weight=dt)
                     self.paths.setdefault(key, []).append(tr["pos"].copy())
         return st
 
-    def distance(self, key, win: int = 5) -> float:
-        """Path length (pitch m) of a pawn, after a short moving average against jitter."""
-        p = np.array(self.paths.get(key, []))
-        if len(p) < win + 1:
+    def distance(self, key) -> float:
+        """Path length (pitch m) of a pawn. A standing pawn's position wobbles by a few tenths of a
+        metre (shadow and hand change its mask; p90 0.2-0.5 m per frame on 3 Dec) and that added up
+        to tens of metres per minute, so the path follows an anchor that moves only once the pawn is
+        more than `distance_deadband_m` away from it (hysteresis). Real moves count in full minus
+        one dead band; a pawn carried by hand counts the straight line from where it was lifted."""
+        p = self.paths.get(key, [])
+        if len(p) < 2:
             return 0.0
-        k = np.ones(win) / win
-        sm = np.column_stack([np.convolve(p[:, i], k, mode="valid") for i in (0, 1)])
-        d = np.linalg.norm(np.diff(sm, axis=0), axis=1)
-        return float(d[d > 0.05].sum())          # ignore sub-5-cm wobble of a standing pawn
+        dead = self.cfg.get("distance_deadband_m", 1.0)
+        anchor, total = np.asarray(p[0], float), 0.0
+        for q in p[1:]:
+            d = np.asarray(q, float) - anchor
+            n = float(np.hypot(*d))
+            if n > dead:
+                anchor = anchor + d * (1 - dead / n)
+                total += n - dead
+        return total
 
 
 # --- HSV range helpers (scripts/tabletop_colors.py) -------------------------------------------

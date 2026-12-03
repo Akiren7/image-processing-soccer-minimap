@@ -3,9 +3,12 @@
 1. Calibration: M1 in tabletop mode (configs/tabletop.yaml -> m1) on the first frames; the best
    accepted homography is kept (the camera is fixed). Press c to calibrate again.
 2. Every frame: red / blue pawns and the orange ball by colour (src/soccer_minimap/live/tabletop.py),
-   positions on the minimap, a heatmap per team, distance per pawn and the ball speed.
+   positions on the minimap, time heatmaps of both teams and the ball, distance per pawn and the
+   ball speed. With --pawns N (default configs/tabletop.yaml -> live.pawns_per_colour) there are at
+   most N ids per colour: a pawn hidden by a hand keeps its id and last position (outlined on the
+   minimap), and one carried elsewhere takes over its id once it has been put down.
 
-Keys: q quit · c recalibrate · r reset heatmaps / distances · t switch heatmap team · s screenshot ·
+Keys: q quit · c recalibrate · r reset heatmaps / distances · s screenshot ·
       v start / stop recording (raw camera + rendered view, results/videos/)
 Without a window (Colab, recorded video): --no-window --out results/videos/tabletop_out.mp4
 
@@ -96,18 +99,23 @@ def main():
                     help="ball colour (default configs/tabletop.yaml -> live.ball_color: orange)")
     ap.add_argument("--ball-mm", type=float, default=None, help="ball diameter in mm (default 40, table tennis)")
     ap.add_argument("--colors", default=None, help="colour override yaml (default configs/tabletop_colors.yaml if it exists)")
+    ap.add_argument("--pawns", type=int, default=None,
+                    help="pawns of each colour on the table (default configs/tabletop.yaml: 4; 0 = any number)")
     args = ap.parse_args()
 
     tab = load_config("tabletop")
     live = load_live_config(tab, args.colors, args.ball_color)
     if args.ball_mm:
         live["ball_diameter_mm"] = args.ball_mm
+    if args.pawns is not None:
+        live["pawns_per_colour"] = args.pawns
     scale = args.scale or tab["scale"]
     # printed line width of the preset with this scale (white ball: the lines are wiped by an opening)
     live["line_width_mm"] = next((pr["line_width_mm"] for pr in tab["print"]["presets"].values()
                                   if float(pr["scale"]) == float(scale)), 3.0)
     print(f"ball colour: {live['ball_color']}")
-    print(f"scale 1:{scale:.0f}, ball {live['ball_diameter_mm']:.0f} mm, colours from",
+    print(f"scale 1:{scale:.0f}, ball {live['ball_diameter_mm']:.0f} mm, "
+          f"{live.get('pawns_per_colour') or 'any number of'} pawns per colour, colours from",
           live.get("_colors_from", "configs/tabletop.yaml"))
     cfg_m1, _ = m1_config("tabletop")
     if args.bw:
@@ -148,7 +156,7 @@ def main():
 
     res = grab_calibration()
     sess = new_session(res["H"]) if res else None
-    team, writer, rec_path, rec_view, trail, cache = "red", None, None, None, [], {}
+    writer, rec_path, rec_view, trail, cache = None, None, None, [], {}
     out_path = Path(args.out) if args.out else None
     t0, n, last = time.time(), 0, time.time()
     try:
@@ -175,7 +183,7 @@ def main():
                 now = time.time()
                 fps_txt = f"{1.0 / max(now - last, 1e-6):.0f} fps"
                 last = now
-                view = draw(frame, sess.H, st, sess, renderer, tpl, team, fps_txt, trail, cache)
+                view = draw(frame, sess.H, st, sess, renderer, tpl, fps_txt, trail, cache)
             if out_path is not None:
                 if writer is None:
                     view_even = view.shape[1] - view.shape[1] % 2, view.shape[0] - view.shape[0] % 2
@@ -192,9 +200,7 @@ def main():
                 sess = new_session(res["H"]) if res else None
             if key == ord("r") and sess is not None:
                 sess = new_session(sess.H)
-                trail = []
-            if key == ord("t"):
-                team = "blue" if team == "red" else "red"
+                trail, cache = [], {}
             if key == ord("s"):
                 p = REPO_ROOT / "results" / "debug" / "tabletop" / f"screenshot_{int(time.time())}.png"
                 imwrite(p, view)

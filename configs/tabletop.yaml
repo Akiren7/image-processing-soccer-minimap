@@ -61,12 +61,12 @@ m1_bw:
 live:
   pawn_colors: [red, blue]
   colors:
-    red:
-      ranges: [[[0, 120, 70], [6, 255, 255]], [[170, 120, 70], [179, 255, 255]]]
+    red:       # S >= 170 keeps skin out (3 Dec: skin in the red hue range S median 140, red pawns S p5 189)
+      ranges: [[[0, 170, 70], [6, 255, 255]], [[170, 170, 70], [179, 255, 255]]]
       min_area: 40
       max_area: 100000
-    blue:
-      ranges: [[[100, 120, 50], [130, 255, 255]]]
+    blue:      # V >= 30: the dark blue pawns in a hand's shadow (V median 53, p5 20-28; was V >= 50)
+      ranges: [[[100, 120, 30], [130, 255, 255]]]
       min_area: 40
       max_area: 100000
   # The ball colour is chosen at start (tabletop_live.py / tabletop_colors.py --ball-color); its
@@ -87,16 +87,25 @@ live:
   # Expected size: a pawn is a cylinder of this footprint and height, the ball a sphere (paper mm;
   # converted with the print scale). Projected with the camera implied by H, they give the area a
   # real pawn / ball would have at a blob's ground point; blobs outside area_range x that are dropped.
-  pawn_diameter_mm: 25
-  pawn_height_mm: 40
-  pawn_area_range: [0.25, 3.0]   # accepted blob area / expected area (pawns taper, light varies)
+  pawn_diameter_mm: 17           # the demo pawns, fitted to the 3 Dec recordings (blob width and height
+  pawn_height_mm: 35             # / model = 1.0; was 25 x 40: real blobs were 0.45 of the model's area)
+  pawn_area_range: [0.25, 3.0]   # accepted blob area / expected area (a whole pawn ~0.6-0.8: it tapers)
   pawn_margin_mm: 10             # a pawn's ground point must lie on the pitch + this margin (paper mm)
-  merge_gap: 0.3                 # fragments closer than this x expected width are merged first
-  drop_on_ball: true             # red blobs overlapping an orange (ball) blob are not pawns
+  merge_gap: 0.3                 # fragments closer than this x expected width are merged first ...
+  merge_max_size: 1.5            # ... unless the merged box gets wider / taller than this x expected (two pawns)
+  drop_on_ball: true             # a red blob whose box is mostly orange is the (red-orange) ball, not a pawn:
+  ball_share_drop: 0.3           # orange share of the box (after the ball's closing) from which it is dropped
   pawn_max_jump_m: 8.0           # pitch metres a pawn may move between frames
-  pawn_max_missing: 30           # frames a hidden (confirmed) pawn keeps its id and position
+  pawn_max_missing: 30           # frames a hidden (confirmed) pawn keeps its id (without pawns_per_colour)
   pawn_min_hits: 8               # frames a new pawn must be seen before it is shown / counted
   pawn_tentative_missing: 2      # an unconfirmed track dies after this many misses
+  pawns_per_colour: 4            # pawns of each colour on the table (tabletop_live.py --pawns; 0 = any number).
+                                 # Ids never exceed it: a hidden pawn keeps its id and last position until
+                                 # it is seen again, and a pawn that reappears far away (carried by hand)
+                                 # takes over the id of the nearest hidden pawn once it has settled:
+  pawn_takeover_hits: 16         # seen in this many frames (null = 2 x pawn_min_hits) ...
+  pawn_settle_m: 1.5             # ... within this distance of where it appeared (fingers move, a pawn put down does not)
+  distance_deadband_m: 1.0       # pawn distance: wobble of a standing pawn below this (pitch m = 5 mm paper) is ignored
   ball_diameter_mm: 40           # table-tennis ball (paper millimetres; tabletop_live.py --ball-mm)
   ball_area_range: [0.3, 3.0]
   ball_width_range: [0.4, 2.0]   # blob width / expected ball width (white paper border strips are far wider)

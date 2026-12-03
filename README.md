@@ -121,8 +121,10 @@ under `results/`; videos are not committed.
 
 A scaled pitch is printed (A2 at 1:200 or A4 at 1:400), filmed at roughly 45–60° by a webcam (a phone works as a
 webcam), with red and blue pawns as players and an orange table-tennis ball. M1 calibrates once on the printed lines;
-pawns and the ball are found by colour segmentation, projected through the same homography and accumulated into heatmaps
-and distances (converted to real pitch metres).
+pawns and the ball are found by colour segmentation, projected through the same homography and accumulated into
+time heatmaps (red team, blue team, ball) and distances (converted to real pitch metres). With a fixed number of pawns
+per colour (`--pawns`, default 4) a pawn hidden by a hand keeps its id and last position, and a pawn carried elsewhere
+takes over its id once it has been put down.
 
 ```bash
 python scripts/make_printable_pitch.py            # PDFs in results/print/ (presets in configs/tabletop.yaml)
@@ -141,7 +143,7 @@ paper mm) or a measured roll distance (`--roll-mm`).
 
 On the demo recording of the A2 print (297 frames, every 10th labelled by hand,
 `results/tables/tabletop_ball_labels_rec_1796149074.csv`), the ball is found in 92 % of the frames where it lies free
-with precision 1.00; without the expected-size gate precision falls to 0.76 (the hand is taken for the ball).
+with precision 1.00; without the expected-size gate precision falls to 0.79 (the hand is taken for the ball).
 Segmentation, gates and tracking take about 45 ms per frame on a laptop CPU.
 
 ## Data

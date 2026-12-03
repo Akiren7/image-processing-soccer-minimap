@@ -176,7 +176,7 @@ def test_ball_ignores_a_far_distractor_and_red_on_ball():
 def test_hsv_helpers():
     r = ranges_from_bounds(170, 6, 120, 255, 70, 255)     # red wraps around H = 0
     assert len(r) == 2 and bounds_from_ranges(r) == (170, 6, 120, 255, 70, 255)
-    assert bounds_from_ranges(CFG["colors"]["blue"]["ranges"]) == (100, 130, 120, 255, 50, 255)
+    assert bounds_from_ranges(CFG["colors"]["blue"]["ranges"]) == (100, 130, 120, 255, 30, 255)
     h_lo, h_hi, s_lo, _, v_lo, _ = fit_hsv_bounds([[2, 200, 150], [176, 180, 120]])
     assert (h_lo, h_hi) == (168, 10) and s_lo == 120 and v_lo == 40
     assert fit_hsv_bounds([[110, 200, 100]])[:2] == (102, 118)
@@ -212,3 +212,74 @@ def test_ball_colour_file_entries(tmp_path):
     assert load_live_config(colors_file=f)["colors"]["ball"]["min_area"] == 11
     white = load_live_config(colors_file=f, ball_color="white")["colors"]["ball"]
     assert white["min_area"] == 22 and white["remove_lines"]
+
+
+# --- 3 Dec recordings: red pawns dropped, pawns merged, ids lost under the hand -----------------
+def test_merge_keeps_two_pawns_apart_but_joins_a_split_pawn():
+    lim = (30, 75)                                        # 1.5 x a 20 x 50 px pawn
+    two = [_blob(100, 100, 119, 149), _blob(122, 110, 141, 159)]      # two pawns 2 px apart
+    assert len(merge_fragments(two, 6, lim)) == 2
+    assert len(merge_fragments(two, 6)) == 1              # without the size cap they became one
+    split = [_blob(102, 100, 117, 115), _blob(100, 119, 119, 149)]    # head and body, 3 px apart
+    (one,) = merge_fragments(split, 6, lim)
+    assert one.bbox.tolist() == [100, 100, 119, 149]
+
+
+def test_red_pawn_with_orange_highlights_is_kept_and_the_ball_is_not_red():
+    cam = camera()
+    img, H = render(cam, [("red", (40.0, 30.0))], ball=(70.0, 40.0))
+    sess = TabletopSession(H, (W, HH), CFG, SCALE)
+    b = find_blobs(img, CFG["colors"], sess.region)["red"][0]
+    x0, y0, x1, y1 = b.bbox.astype(int)
+    for y in range(y0 + 3, y1 - 3, 9):                    # orange specks on the pawn's bright edge
+        cv2.circle(img, (x1 - 1, y), 2, (0, 140, 255), -1)
+    for k in range(CFG["pawn_min_hits"]):
+        st = sess.step(img, k / 30)
+    assert len(st.blobs["red"]) == 1 and len(st.pawns) == 1
+    assert np.linalg.norm(st.pawns[("red", 1)] - [40.0, 30.0]) < 1.0
+
+
+def test_roster_keeps_ids_when_a_pawn_is_carried():
+    tr = PawnTracker(max_dist_m=8, max_missing=3, min_hits=3, tentative_missing=2, roster=2, takeover_hits=5,
+                     settle_m=1.5)
+    a, b = np.array([20.0, 20.0]), np.array([60.0, 40.0])
+    for _ in range(3):
+        shown = tr.update(np.array([a, b]))
+    assert sorted(shown) == [1, 2]
+    for _ in range(10):                                   # pawn 2 lifted: hidden much longer than max_missing
+        shown = tr.update(np.array([a]))
+    assert sorted(shown) == [1, 2] and np.allclose(shown[2]["pos"], b)   # kept at its last position
+    for k in range(12):                                   # fingers moving about: never take the id
+        shown = tr.update(np.array([a, [80.0 + 3 * k, 10.0]]))
+    assert sorted(shown) == [1, 2] and np.allclose(shown[2]["pos"], b)
+    for _ in range(3):
+        tr.update(np.array([a]))                          # the moving fragment's track dies
+    c = np.array([90.0, 55.0])                            # put down 30 m away
+    for _ in range(5):
+        shown = tr.update(np.array([a, c]))
+    assert sorted(shown) == [1, 2] and np.allclose(shown[2]["pos"], c)
+    assert tr.next_id == 3                                # never a third id
+
+
+def test_distance_ignores_a_wobbling_pawn():
+    rng = np.random.default_rng(0)
+    sess = TabletopSession(render(camera(), [])[1], (W, HH), CFG, SCALE)
+    sess.paths[("red", 1)] = list(np.array([50.0, 30.0]) + rng.normal(0, 0.25, (300, 2)))
+    assert sess.distance(("red", 1)) < 1.0
+    sess.paths[("red", 2)] = [np.array([10.0 + 0.5 * k, 30.0]) for k in range(41)]     # 20 m in a line
+    assert 18.5 < sess.distance(("red", 2)) <= 20.0
+
+
+def test_view_has_both_team_heatmaps_and_the_ball():
+    from soccer_minimap.live.tabletop_view import draw, heatmap_panels
+    cam = camera()
+    sess, cache, renderer = None, {}, MinimapRenderer(PitchTemplate(), scale_px_per_m=6, margin_m=4)
+    for k in range(CFG["pawn_min_hits"] + 4):
+        img, H = render(cam, [("red", (30.0, 20.0)), ("blue", (75.0, 50.0))], ball=(52.5 + k, 34.0))
+        sess = sess or TabletopSession(H, (W, HH), CFG, SCALE)
+        st = sess.step(img, k / 10)
+        view = draw(img, H, st, sess, renderer, PitchTemplate(), "10 fps", [], cache)
+    assert view.shape[0] == HH and view.shape[1] > W
+    assert sess.ball_heat.counts.sum() > 0.9               # seconds the ball was measured
+    assert {k[0] for k in sess.heat} == {"red", "blue"}
+    assert set(heatmap_panels(sess, renderer)) == {"red", "blue", "ball"}
