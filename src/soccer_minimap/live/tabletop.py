@@ -30,7 +30,8 @@ pawns, up to 21 red fragments per frame -> 272 pawn ids and a noisy heatmap):
   whole hand) are dropped.
 - **Fragments.** Blobs of one colour closer than a fraction of the expected pawn width are merged
   before the size test (a highlight or a finger can split a pawn).
-- **Ball vs red pawn.** Red blobs overlapping an orange (ball) blob are not pawns.
+- **Ball vs red pawn.** A red blob whose box is mostly orange is the ball; so is a red blob shaped
+  like the ball (the red-orange ball turns red in a shadow), which becomes a ball candidate.
 - **Confirmation.** A new pawn track is shown, gets an id and counts in the heatmap only after it was
   seen in `pawn_min_hits` frames; an unconfirmed track dies after `pawn_tentative_missing` misses.
 - **Ball choice.** Among the size-gated ball blobs the one nearest to the Kalman prediction (within
@@ -72,8 +73,10 @@ def find_blobs(img: np.ndarray, colors: dict, region: np.ndarray | None = None, 
                masks: dict | None = None) -> dict:
     """colors: {label: {"ranges": [[lo, hi], ...], "min_area": a, "max_area": b}} (areas in px).
     Returns {label: [Blob, ...]} sorted by area (largest first). masks: if a dict is given, the
-    cleaned binary mask of each label is stored in it."""
+    cleaned binary mask of each label is stored in it (and the HSV image as "_hsv")."""
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    if masks is not None:
+        masks["_hsv"] = hsv
     k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (open_ksize, open_ksize))
     out = {}
     for label, c in colors.items():
@@ -247,11 +250,14 @@ class PawnTracker:
 
     With `roster` (the number of pawns of this colour on the table) there are never more ids than
     that. Confirmed tracks never die: a hidden pawn stays at its last position. While all ids are
-    taken, a tentative track that has been seen `takeover_hits` times and stayed within `settle_m`
-    of where it appeared (a pawn put down, not fingers moving about) takes over the id of the
-    nearest hidden pawn (one lifted by hand and put down more than `max_dist_m` away); if every pawn
-    is in view it stays tentative. Without the roster, the 3 Dec recording (4 + 4 pawns, one minute
-    of play) handed out 15 red and 22 blue ids."""
+    taken, a tentative track that has been seen `takeover_hits` times within `settle_m` of one
+    place (a pawn put down, not fingers moving about) takes over the id of the nearest hidden
+    pawn (one lifted by hand and put down more than `max_dist_m` away); if every pawn is in view it
+    stays tentative. The count restarts whenever the track leaves that place: a carried pawn is
+    often found while still in the hand (4 Dec play recording: a track born 5 m before the pawn came
+    to rest never took the id over when the distance from its first position was used). Without
+    the roster, the 3 Dec recording (4 + 4 pawns, one minute of play) handed out 15 red and 22 blue
+    ids."""
 
     def __init__(self, max_dist_m: float = 8.0, max_missing: int = 30, min_hits: int = 1, tentative_missing: int = 2,
                  roster: int | None = None, takeover_hits: int | None = None, settle_m: float = 1.5):
@@ -279,8 +285,11 @@ class PawnTracker:
             for a, b in zip(r, c):
                 if D[a, b] <= self.max_dist:
                     t = self.tracks[keys[a]]
-                    t.update(pos=pts[b], missing=0, seen=True, hits=t["hits"] + 1,
-                             spread=max(t["spread"], float(np.linalg.norm(pts[b] - t["origin"]))))
+                    t.update(pos=pts[b], missing=0, seen=True, hits=t["hits"] + 1)
+                    if np.linalg.norm(pts[b] - t["origin"]) > self.settle_m:   # moved on: settles anew here
+                        t.update(origin=pts[b].copy(), still=1)
+                    else:
+                        t["still"] += 1
                     used.add(b)
                     matched.add(keys[a])
         for k in keys:
@@ -290,7 +299,7 @@ class PawnTracker:
         for b in range(len(pts)):
             if b not in used:
                 self.tracks[self.next_key] = {"pos": pts[b], "missing": 0, "seen": True, "hits": 1, "id": None,
-                                              "origin": pts[b].copy(), "spread": 0.0}
+                                              "origin": pts[b].copy(), "still": 1}
                 self.next_key += 1
         for k in sorted(self.tracks, key=lambda k: -self.tracks[k]["hits"]):
             t = self.tracks.get(k)
@@ -302,7 +311,7 @@ class PawnTracker:
                 self.next_id += 1
                 continue
             hidden = [q for q, u in self.tracks.items() if u["id"] and not u["seen"]]
-            if hidden and t["hits"] >= self.takeover_hits and t["spread"] <= self.settle_m:
+            if hidden and t["still"] >= self.takeover_hits:
                 q = min(hidden, key=lambda q: np.linalg.norm(self.tracks[q]["pos"] - t["pos"]))
                 t["id"] = self.tracks.pop(q)["id"]   # carried by hand: it is the nearest hidden pawn
         limit = (lambda t: True) if self.roster else (lambda t: t["missing"] <= self.max_missing)
@@ -483,6 +492,24 @@ class TabletopSession:
         k = int(min(k, k_max)) | 1                                          # odd
         return {"ksize": max(k, 3), "line_px": line_px, "ball_px": ball_px, "ok": ok}
 
+    def _ball_shaped(self, b, hsv: np.ndarray, mask: np.ndarray) -> bool:
+        """Blob about as wide as the ball at its ground point, not taller than wide, and with a median
+        hue (of its mask pixels; 170-179 counted as -10..-1) of at least ball_shape_min_hue. 4 Dec
+        play recording, red blobs: the shaded ball 0.77-1.29 x the ball width, height / width
+        0.64-1.29; pawns 0.26-0.60 and 0.83-2.42 (5th-95th percentiles). Of the ball-shaped red blobs
+        the ball has hue 2-6, pawns lying on their side (3 Dec play recording) -2 to 0."""
+        g = self.ball_ground(b.centroid)
+        if not np.isfinite(g).all():
+            return False
+        ew = self.expected_ball(g)[1]
+        bw, bh = b.bbox[2] - b.bbox[0] + 1, b.bbox[3] - b.bbox[1] + 1
+        if not (np.isfinite(ew) and ew > 0 and bw / ew >= self.cfg.get("ball_shape_min_width", 0.7)
+                and bh / bw <= self.cfg.get("ball_shape_max_aspect", 1.35)):
+            return False
+        x0, y0, x1, y1 = b.bbox.astype(int)
+        h = hsv[y0:y1 + 1, x0:x1 + 1, 0][mask[y0:y1 + 1, x0:x1 + 1] > 0].astype(int)
+        return h.size > 0 and float(np.median(np.where(h >= 90, h - 180, h))) >= self.cfg.get("ball_shape_min_hue", 1.5)
+
     def _gate(self, blobs, kind):
         """Merge fragments, then keep blobs whose area is within the configured range of the
         expected area at their ground point. Returns [(blob, ground, area ratio)]."""
@@ -531,6 +558,18 @@ class TabletopSession:
         self.t_prev = t
         masks: dict = {}
         raw = find_blobs(img, self.colors, self.region, masks=masks)
+        # The red-orange ball in a shadow turns red (hue 8 -> 3 when a body or hand blocks the lamp;
+        # 4 Dec recordings): it leaves the orange range and lights up the red mask instead. A red blob
+        # shaped like the ball (about as wide as the ball there and not taller than wide; a pawn is
+        # half as wide and twice as tall) and still a little orange (a pawn lying on its side has the
+        # same shape) is moved to the ball candidates.
+        if self.cfg.get("ball_color", "orange") == "orange":
+            for colour in self.cfg.get("ball_shape_colours") or []:
+                keep = []
+                for b in raw.get(colour, []):
+                    shaded_ball = self._ball_shaped(b, masks["_hsv"], masks[colour])
+                    (raw.setdefault("ball", []) if shaded_ball else keep).append(b)
+                raw[colour] = keep
         st = TabletopState(raw_blobs=raw)
 
         # ball: size gate, then the candidate nearest to the Kalman prediction

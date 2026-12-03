@@ -139,11 +139,14 @@ Key `v` in the live demo records the raw camera frames and their exact times (`t
 frame times. `notebooks/05_tabletop_demo.ipynb` replays such a recording in Colab.
 `scripts/tabletop_validate.py` checks a recording against a ruler without a stopwatch: it finds the periods in
 which the ball lies still and the rolls between them, and compares them with measured points (`--points "x,y; ..."`,
-paper mm) or a measured roll distance (`--roll-mm`).
+paper mm) or a measured roll distance (`--roll-mm`). With the ball left at four marked points (two printed spots,
+two measured with a ruler), the positions found through the homography were 1.0–4.6 mm from the marks on paper
+(median 2.9 mm, i.e. 0.6 pitch metres).
 
 On the demo recording of the A2 print (297 frames, every 10th labelled by hand,
-`results/tables/tabletop_ball_labels_rec_1796149074.csv`), the ball is found in 92 % of the frames where it lies free
-with precision 1.00; without the expected-size gate precision falls to 0.79 (the hand is taken for the ball).
+`results/tables/tabletop_ball_labels_rec_1796149074.csv`), the ball is found in 96 % of the frames where it lies free
+with precision 1.00 (92 % without taking the shaded ball, which turns red, back from the red mask by its shape);
+without the expected-size gate precision falls to 0.83 (the hand is taken for the ball).
 Segmentation, gates and tracking take about 45 ms per frame on a laptop CPU.
 
 ## Data

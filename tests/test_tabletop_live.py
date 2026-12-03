@@ -239,6 +239,29 @@ def test_red_pawn_with_orange_highlights_is_kept_and_the_ball_is_not_red():
     assert np.linalg.norm(st.pawns[("red", 1)] - [40.0, 30.0]) < 1.0
 
 
+def test_shaded_ball_turns_red_but_is_still_the_ball():
+    cam = camera()
+    pawn, sess = (40.0, 30.0), None
+    for k in range(CFG["pawn_min_hits"] + 2):
+        pos = np.array([60.0 + k, 40.0])
+        img, H = render(cam, [("red", pawn)], ball=pos, ball_bgr=(14, 25, 130))   # shaded: HSV (3, 228, 130), red range
+        sess = sess or TabletopSession(H, (W, HH), CFG, SCALE)
+        st = sess.step(img, k / 30)
+    assert st.ball_measured and np.linalg.norm(st.ball - pos) < 1.0
+    assert len(st.blobs["red"]) == 1 and list(st.pawns) == [("red", 1)]
+    assert np.linalg.norm(st.pawns[("red", 1)] - pawn) < 1.0
+
+
+def test_red_pawn_lying_on_its_side_stays_a_pawn():
+    # ball-shaped but with the pawns' hue (0): a knocked-over red pawn, not the shaded ball
+    cam = camera()
+    img, H = render(cam, [], ball=(60.0, 40.0), ball_bgr=(40, 40, 200))
+    sess = TabletopSession(H, (W, HH), CFG, SCALE)
+    for k in range(CFG["pawn_min_hits"]):
+        st = sess.step(img, k / 30)
+    assert not st.ball_measured and len(st.blobs["red"]) == 1
+
+
 def test_roster_keeps_ids_when_a_pawn_is_carried():
     tr = PawnTracker(max_dist_m=8, max_missing=3, min_hits=3, tentative_missing=2, roster=2, takeover_hits=5,
                      settle_m=1.5)
@@ -259,6 +282,21 @@ def test_roster_keeps_ids_when_a_pawn_is_carried():
         shown = tr.update(np.array([a, c]))
     assert sorted(shown) == [1, 2] and np.allclose(shown[2]["pos"], c)
     assert tr.next_id == 3                                # never a third id
+
+
+def test_carried_pawn_found_in_the_hand_takes_over_once_put_down():
+    tr = PawnTracker(max_dist_m=8, max_missing=3, min_hits=3, tentative_missing=2, roster=2, takeover_hits=5,
+                     settle_m=1.5)
+    a, b = np.array([20.0, 20.0]), np.array([60.0, 40.0])
+    for _ in range(3):
+        tr.update(np.array([a, b]))
+    for _ in range(4):
+        tr.update(np.array([a]))                          # pawn 2 lifted
+    for x in (90.0, 86.0, 82.0):                          # seen while still moving in the hand ...
+        tr.update(np.array([a, [x, 50.0]]))
+    for _ in range(5):                                    # ... then put down at (80, 50)
+        shown = tr.update(np.array([a, [80.0, 50.0]]))
+    assert sorted(shown) == [1, 2] and np.allclose(shown[2]["pos"], [80.0, 50.0])
 
 
 def test_distance_ignores_a_wobbling_pawn():

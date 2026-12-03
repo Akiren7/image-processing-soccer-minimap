@@ -95,6 +95,10 @@ live:
   merge_max_size: 1.5            # ... unless the merged box gets wider / taller than this x expected (two pawns)
   drop_on_ball: true             # a red blob whose box is mostly orange is the (red-orange) ball, not a pawn:
   ball_share_drop: 0.3           # orange share of the box (after the ball's closing) from which it is dropped
+  ball_shape_colours: [red]      # in a shadow the red-orange ball turns red (hue 8 -> 3): a blob of these colours
+  ball_shape_min_width: 0.7      # at least this x the ball width there ...
+  ball_shape_max_aspect: 1.35    # ... and height / width below this is the ball (pawns: ~0.45 and ~1.8) ...
+  ball_shape_min_hue: 1.5        # ... if its median hue is at least this (ball 2-6; red pawns, also lying, -3 to 1)
   pawn_max_jump_m: 8.0           # pitch metres a pawn may move between frames
   pawn_max_missing: 30           # frames a hidden (confirmed) pawn keeps its id (without pawns_per_colour)
   pawn_min_hits: 8               # frames a new pawn must be seen before it is shown / counted
@@ -103,8 +107,8 @@ live:
                                  # Ids never exceed it: a hidden pawn keeps its id and last position until
                                  # it is seen again, and a pawn that reappears far away (carried by hand)
                                  # takes over the id of the nearest hidden pawn once it has settled:
-  pawn_takeover_hits: 16         # seen in this many frames (null = 2 x pawn_min_hits) ...
-  pawn_settle_m: 1.5             # ... within this distance of where it appeared (fingers move, a pawn put down does not)
+  pawn_takeover_hits: 16         # seen in this many frames at one place (null = 2 x pawn_min_hits) ...
+  pawn_settle_m: 1.5             # ... within this distance of one place (fingers move, a pawn put down does not)
   distance_deadband_m: 1.0       # pawn distance: wobble of a standing pawn below this (pitch m = 5 mm paper) is ignored
   ball_diameter_mm: 40           # table-tennis ball (paper millimetres; tabletop_live.py --ball-mm)
   ball_area_range: [0.3, 3.0]
