@@ -10,6 +10,7 @@ drive:
 # src/soccer_minimap/downloads.py -> resolve_media into data/demo_samples/tabletop/.
 media:
   # raw camera recordings (scripts/tabletop_live.py, key v) and their frame times
+  tabletop_rec_1796149074.mp4: 1FCFE7Uq02yq7uAn2LOg_YyYG1nypWPMy        # 1 Dec, notebook 05 default (hand-labelled frames)
   tabletop_rec_1796330925.mp4: 1-iPIIDrPZR_EQHtaDMZtjOaclypN8X8Z        # 3 Dec, 4 + 4 pawns, 95 s of play
   tabletop_rec_1796330925_times.csv: 1GFP-cGnSrYCCpOm3b0Z-7bA1RjZF1D3v
   tabletop_rec_1796331514.mp4: 166DpxgEJ6osw60BgDnCMVpwhipEqqUfK        # 3 Dec, ball still at 4 measured points
