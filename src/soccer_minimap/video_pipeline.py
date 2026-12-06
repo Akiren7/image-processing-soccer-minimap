@@ -11,7 +11,10 @@ without the comparisons against ground truth:
 3. **H2 smoothing** (calibration/smoothing.py, alpha-beta on 4 image points), **ByteTrack**
    (tracking/players.py), **T1 teams** (shirt colour + k-means, k = 2; frame label first, track
    majority when a frame has none), **ball** image track + flight correction (tracking/ball.py),
-   foot points -> pitch.
+   foot points -> pitch. Optional (off by default): ball detections whose ground projection lies
+   more than a margin outside the lines are dropped before the ball is tracked. Some broadcasts
+   show spare balls lying by the advertising boards; the track jumped between them and the match
+   ball, and the flight correction drew those jumps as flights across the pitch.
 4. **Render.** Frame with the projected pitch model | live minimap; team A / team B / ball
    heatmaps (cumulative, coverage-normalised for the teams); 4 s closing screen with the final
    heatmaps. H.264, so it plays in browsers and on phones.
@@ -124,6 +127,48 @@ def path_length(pts: np.ndarray, fps: float, window: int = 25, step: int = 12, v
 
 
 
+def off_pitch_balls(pts_img: np.ndarray, H: np.ndarray | None, img_size: tuple[int, int], margin_m: float) -> np.ndarray:
+    """(N,) bool: ball detections (bottom-centre image points) whose ground projection lies more
+    than `margin_m` outside the pitch lines, or beyond the horizon (spare balls by the boards,
+    the crowd). A ball in the air is projected beyond its true position, so a high ball near the
+    lines is dropped too (the track bridges short gaps; on SNGS-087, 24 % of the real balls lie
+    more than 1 m outside, hence the filter is optional). Without a homography nothing is dropped."""
+    pts_img = np.asarray(pts_img, float).reshape(-1, 2)
+    if H is None or not len(pts_img):
+        return np.zeros(len(pts_img), bool)
+    W, Hh = img_size
+    g = apply_homography(H, pts_img, ref=(W / 2, Hh - 1))
+    inside = (np.isfinite(g).all(1) & (g[:, 0] >= -margin_m) & (g[:, 0] <= 105.0 + margin_m)
+              & (g[:, 1] >= -margin_m) & (g[:, 1] <= 68.0 + margin_m))
+    return ~inside
+
+
+def track_ball(F, H_use, people, fps: float, size: tuple[int, int], trk: dict, margin_m: float | None):
+    """Ball image track + flight correction from the per-frame detection arrays F (x1 y1 x2 y2 score
+    label_id). Ball detections more than margin_m outside the lines are dropped first (None = keep
+    all). Returns (track, number of ball detections, number dropped)."""
+    W, Hh = size
+    det_balls = []
+    for dets in F:
+        b = dets[dets[:, 5] == BALL_ID]
+        det_balls.append(np.column_stack([(b[:, 0] + b[:, 2]) / 2, b[:, 3], b[:, 4]]) if len(b) else np.zeros((0, 3)))
+    n_dets, n_off = sum(len(b) for b in det_balls), 0
+    if margin_m is not None:
+        for t, b in enumerate(det_balls):
+            off = off_pitch_balls(b[:, :2], H_use[t], (W, Hh), margin_m)
+            n_off += int(off.sum())
+            det_balls[t] = b[~off]
+    scale_px = W / 1920.0                                      # gate chosen on 1920-wide frames at 25 fps
+    tr = track_ball_image(det_balls, init_conf=trk["init_conf"], gate_px=trk["gate_px"] * scale_px * REF_FPS / fps,
+                          max_gap=_frames(trk["max_gap"], fps), kalman_q=trk["kalman_q"], kalman_r=trk["kalman_r"],
+                          strong_conf=trk["strong_conf"])
+    players_pitch = [p["pitch"][np.isfinite(p["pitch"]).all(1)] for p in people]
+    ground_and_air(tr, H_use, players_pitch, fps, (W, Hh), air_speed_mps=trk["air_speed_mps"],
+                   speed_half_window=_frames(trk["speed_half_window"], fps), touch_radius_m=trk["touch_radius_m"],
+                   pad_frames=_frames(trk["pad_frames"], fps), merge_gap_frames=_frames(trk["merge_gap_frames"], fps))
+    return tr, n_dets, n_off
+
+
 def _frames(n_ref: int, fps: float, minimum: int = 1) -> int:
     """A frame count chosen at 25 fps, converted to `fps`."""
     return max(minimum, int(round(n_ref * fps / REF_FPS)))
@@ -132,8 +177,11 @@ def _frames(n_ref: int, fps: float, minimum: int = 1) -> int:
 # ----------------------------------------------------------------------------- analysis
 def analyse_video(path, detector, cfg: dict, fps: float = 10.0, width: int = 1280, start_s: float = 0.0,
                   max_s: float | None = 20.0, calib_every: int = 3, person_conf: float = 0.25,
-                  ball_conf: float = 0.10, weights_name: str = "", progress=None) -> dict:
+                  ball_conf: float = 0.10, weights_name: str = "", drop_off_pitch_ball: bool = False,
+                  progress=None) -> dict:
     """cfg: {"m1", "smoothing", "detection", "teams", "tracking"} config sections.
+    drop_off_pitch_ball: drop ball detections projected more than tracking.yaml ->
+    ball.off_pitch_margin_m outside the lines (see off_pitch_balls).
     progress(fraction, text) is called while frames are processed."""
     m1_cfg, det_cfg, teams_cfg = cfg["m1"], cfg["detection"], cfg["teams"]
     c1 = teams_cfg["t1"]
@@ -215,18 +263,8 @@ def analyse_video(path, detector, cfg: dict, fps: float = 10.0, width: int = 128
     # ball: image track -> pitch, flight segments corrected (frame-based settings rescaled)
     trk = dict(cfg["tracking"]["ball"])
     trk.update((trk.get("by_detector") or {}).get(weights_name, {}))
-    det_balls = []
-    for dets in F:
-        b = dets[dets[:, 5] == BALL_ID]
-        det_balls.append(np.column_stack([(b[:, 0] + b[:, 2]) / 2, b[:, 3], b[:, 4]]) if len(b) else np.zeros((0, 3)))
-    scale_px = W / 1920.0                                      # gate chosen on 1920-wide frames at 25 fps
-    tr = track_ball_image(det_balls, init_conf=trk["init_conf"], gate_px=trk["gate_px"] * scale_px * REF_FPS / fps,
-                          max_gap=_frames(trk["max_gap"], fps), kalman_q=trk["kalman_q"], kalman_r=trk["kalman_r"],
-                          strong_conf=trk["strong_conf"])
-    players_pitch = [p["pitch"][np.isfinite(p["pitch"]).all(1)] for p in people]
-    ground_and_air(tr, H_use, players_pitch, fps, (W, Hh), air_speed_mps=trk["air_speed_mps"],
-                   speed_half_window=_frames(trk["speed_half_window"], fps), touch_radius_m=trk["touch_radius_m"],
-                   pad_frames=_frames(trk["pad_frames"], fps), merge_gap_frames=_frames(trk["merge_gap_frames"], fps))
+    margin = trk.get("off_pitch_margin_m") if drop_off_pitch_ball else None
+    tr, n_ball_dets, n_off_pitch = track_ball(F, H_use, people, fps, (W, Hh), trk, margin)
 
     # distance per track seen for at least 5 s
     dk = cfg["tracking"].get("distance", {"window_frames": 25, "step_frames": 12, "vmax_mps": 10})
@@ -246,6 +284,7 @@ def analyse_video(path, detector, cfg: dict, fps: float = 10.0, width: int = 128
         tracks.append({"track": int(tid), "team": team, "observed_s": cnt / fps, "distance_m": d})
     return {"fps": fps, "size": (W, Hh), "width": width, "start_s": start_s, "frames": T, "H_m1": H_m1, "H": H_use,
             "people": people, "ball": tr, "tracks": tracks, "calib_every": calib_every,
+            "ball_detections": n_ball_dets, "ball_dropped_off_pitch": n_off_pitch, "off_pitch_margin_m": margin,
             "ms_m1": float(np.mean(ms_m1)) if ms_m1 else np.nan, "ms_det": float(np.mean(ms_det)),
             "s_per_frame": (time.time() - t_start) / T}
 

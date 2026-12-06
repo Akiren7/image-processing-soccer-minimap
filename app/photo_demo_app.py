@@ -38,6 +38,7 @@ TPL = PitchTemplate()
 RENDERER = MinimapRenderer.from_config(TPL, load_config("pitch"))
 DET_CFG = load_config("detection")
 M1_DEFAULTS = load_config("calibration")["m1"]
+BALL_CFG = load_config("tracking")["ball"]
 _detector = None
 _video_detectors = {}
 
@@ -139,6 +140,9 @@ def video_markdown(res, name, weights) -> str:
            f"- players on the minimap: {s['players_per_frame']:.1f} per frame",
            f"- ball position known in {100 * s['ball_frames']:.0f} % of the frames "
            f"(flagged as in the air: {100 * s['flight_frames']:.0f} %)",
+           (f"- off-pitch ball filter: {res['ball_dropped_off_pitch']} of {res['ball_detections']} ball detections "
+            f"dropped (more than {res['off_pitch_margin_m']:g} m outside the lines)" if res.get("off_pitch_margin_m") is not None
+            else "- off-pitch ball filter: off (every ball detection kept)"),
            f"- detector: `{weights}` · {s['s_per_frame']:.2f} s per processed frame",
            ]
     if s["with_homography"] < 0.2:
@@ -156,7 +160,7 @@ def video_markdown(res, name, weights) -> str:
     return "\n".join(out)
 
 
-def run_video(video, sample, start, duration, fps, calib_every, finetuned, progress=gr.Progress()):
+def run_video(video, sample, start, duration, fps, calib_every, finetuned, drop_off_pitch, progress=gr.Progress()):
     path = video or (str(SAMPLES / sample) if sample else None)
     if not path:
         raise gr.Error("Upload a video or pick a sample.")
@@ -175,7 +179,8 @@ def run_video(video, sample, start, duration, fps, calib_every, finetuned, progr
     try:
         res = vp.process_video(path, out, detector, vp.default_config(), RENDERER, vp.heatmap_style(), title=name,
                                progress=lambda f, s: progress(f, desc=s), fps=float(fps), start_s=start,
-                               max_s=float(duration), calib_every=int(calib_every), weights_name=weights)
+                               max_s=float(duration), calib_every=int(calib_every), weights_name=weights,
+                               drop_off_pitch_ball=bool(drop_off_pitch))
     except ValueError as e:
         raise gr.Error(str(e))
     imwrite(out.with_suffix(".png"), res["final"])
@@ -254,6 +259,11 @@ def build_app() -> gr.Blocks:
                                            info="25 = every frame of a 25 fps video (best tracking, 2.5x slower than 10)")
                         vid_calib = gr.Slider(1, 10, value=3, step=1, label="M1 on every k-th processed frame")
                         vid_ft = gr.Checkbox(True, label="Fine-tuned detector (SoccerNet-GSR); off = COCO YOLO")
+                        vid_off_pitch = gr.Checkbox(
+                            False, label="Drop ball detections outside the pitch",
+                            info=f"more than {BALL_CFG.get('off_pitch_margin_m') or 1:g} m outside the lines. Turn on "
+                                 "when spare balls lie by the boards (they pull the ball track off the pitch); "
+                                 "it also drops some high balls near the lines")
                         btn_vid = gr.Button("Process video", variant="primary")
                     with gr.Column(scale=2):
                         vid_out = gr.Video(label="Result: frame + live minimap + cumulative heatmaps", interactive=False)
@@ -266,7 +276,7 @@ def build_app() -> gr.Blocks:
         outputs = [overlay, minimap, lines, summary, fig_file]
         btn_img.click(run_upload, [img_in, mode, players, *settings], outputs)
         btn_gsr.click(run_gsr, [split, clip, frame_no, players, *settings], outputs)
-        btn_vid.click(run_video, [vid_in, vid_sample, vid_start, vid_dur, vid_fps, vid_calib, vid_ft],
+        btn_vid.click(run_video, [vid_in, vid_sample, vid_start, vid_dur, vid_fps, vid_calib, vid_ft, vid_off_pitch],
                       [vid_out, vid_final, vid_files, vid_summary])
     return demo
 

@@ -21,6 +21,17 @@ ball:
   touch_radius_m: 1.5       # ball this close to a player's foot point counts as on the ground
   pad_frames: 2             # a flight is widened by this many frames on both sides
   merge_gap_frames: 30      # fast pieces closer than this (no touch in between) are one flight (lob apex)
+  # Optional off-pitch filter, video tab / scripts/process_video.py only (off by default; the
+  # SoccerNet-GSR evaluation never uses it): ball detections projected more than this many metres
+  # outside the lines are dropped before tracking. Made for broadcasts with spare balls lying by the
+  # advertising boards (our Bundesliga recording, 1.4-2 m outside the lines, 60 % of all ball
+  # detections): the track jumped between them and the match ball, and the flight correction drew
+  # those jumps as flights across the pitch. Recording, 10 s: flight frames 47 % -> 7 %, track outside
+  # the lines 25 % -> 0 %, ball known 96 % -> 92 %; 3 m dropped almost nothing (3 of 730).
+  # Cost on GSR (fine-tuned detector, track R / P at 20 px, off -> 1 m): 022 0.58/0.92 -> 0.58/0.97,
+  # 040 0.49/0.86 -> 0.49/0.89, 087 0.76/0.96 -> 0.68/0.96 (24 % of 087's real balls project > 1 m
+  # outside: high balls, throw-ins, calibration error near the edges) -> keep it off unless needed.
+  off_pitch_margin_m: 1.0
 
 # Distance covered per player track (scripts/analyze_clip.py, path_length).
 distance:

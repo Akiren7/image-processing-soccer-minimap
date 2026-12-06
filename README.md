@@ -118,7 +118,9 @@ python scripts/make_demo_samples.py
 ```
 
 `process_video.py` uses the fine-tuned detector by default (`--off-the-shelf` for COCO YOLO). Outputs are written
-under `results/`; videos are not committed.
+under `results/`; videos are not committed. If spare balls lie by the advertising boards, `--drop-off-pitch-ball`
+(the "Drop ball detections outside the pitch" box in the web app) drops ball detections more than 1 m outside the
+lines; it is off by default because it also drops high balls near the lines (`configs/tracking.yaml`).
 
 ### Live tabletop demo
 

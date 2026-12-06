@@ -35,6 +35,9 @@ def main() -> None:
     ap.add_argument("--fps", type=float, default=10.0, help="processing frame rate")
     ap.add_argument("--calib-every", type=int, default=3, help="M1 on every k-th processed frame")
     ap.add_argument("--off-the-shelf", action="store_true", help="COCO YOLO instead of the fine-tuned detector")
+    ap.add_argument("--drop-off-pitch-ball", action="store_true",
+                    help="drop ball detections projected more than configs/tracking.yaml -> "
+                         "ball.off_pitch_margin_m outside the lines (spare balls by the boards)")
     ap.add_argument("--name", default=None, help="output name (default: video file name)")
     args = ap.parse_args()
 
@@ -52,12 +55,14 @@ def main() -> None:
 
     res = vp.process_video(args.video, out, detector, cfg, renderer, vp.heatmap_style(), title=name,
                            progress=progress, fps=args.fps, start_s=args.start, max_s=args.duration or None,
-                           calib_every=args.calib_every, weights_name=weights)
+                           calib_every=args.calib_every, weights_name=weights,
+                           drop_off_pitch_ball=args.drop_off_pitch_ball)
     d = REPO_ROOT / "results" / "debug" / "video_files" / name
     d.mkdir(parents=True, exist_ok=True)
     imwrite(d / "final_heatmaps.png", res["final"])
     summ = {**vp.summary(res), "video": Path(args.video).name, "start_s": args.start, "fps": args.fps,
             "calib_every": args.calib_every, "weights": weights,
+            "ball_detections": res["ball_detections"], "ball_dropped_off_pitch": res["ball_dropped_off_pitch"],
             "tracks": sorted(res["tracks"], key=lambda r: -r["observed_s"])}
     (d / "summary.json").write_text(json.dumps(summ, indent=1, default=float), encoding="utf-8")
     print({k: round(v, 3) if isinstance(v, float) else v for k, v in summ.items() if k != "tracks"})

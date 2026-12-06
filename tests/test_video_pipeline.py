@@ -55,3 +55,16 @@ def test_retime_changes_the_frame_rate_not_the_frames(tmp_path):
     info = vp.probe(path)
     assert abs(info["fps"] - 12) < 0.5 and abs(info["duration"] - 2.5) < 0.2
     assert len(list(vp.read_frames(path, fps=12, width=160, start_s=0, max_s=None))) >= 29   # fps rounding
+
+
+def test_off_pitch_balls_drops_points_behind_the_lines():
+    # image (px) -> pitch (m): 10 px per metre, pitch origin at image (100, 100); image 1400 x 900
+    H = np.array([[0.1, 0, -10.0], [0, 0.1, -10.0], [0, 0, 1.0]])
+    pts = np.array([[625, 440],      # centre spot (52.5, 34)
+                    [90, 440],       # 1 m behind the goal line: kept with a 3 m margin
+                    [625, 40],       # 6 m behind the far touchline (advertising boards)
+                    [1200, 880]])    # (110, 78): outside
+    off = vp.off_pitch_balls(pts, H, (1400, 900), 3.0)
+    assert off.tolist() == [False, False, True, True]
+    assert not vp.off_pitch_balls(pts, None, (1400, 900), 3.0).any()        # no homography: keep all
+    assert vp.off_pitch_balls(np.zeros((0, 2)), H, (1400, 900), 3.0).shape == (0,)
