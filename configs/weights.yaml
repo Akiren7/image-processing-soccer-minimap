@@ -4,8 +4,7 @@
 # (src/soccer_minimap/detection/yolo_detector.py -> resolve_weights).
 drive:
   detector_gsr_best.pt: 1A49JX2TRupU9aoQSkeQ4QQTZY11Xfygb   # notebooks/03b_train_detector.ipynb, best epoch 15 of 25
-  # keypoints_gsr_best.pt: <file id>                        # notebooks/02b_train_keypoints.ipynb (not trained yet)
-
+  keypoints_gsr_best.pt: 1fVG6VecYiZdmIlxAvzUj_CLsOeYe8u0B  # notebooks/02b_train_keypoints.ipynb (M2), 30 epochs, first round
 # Demo media for notebook 05 (our own tabletop recordings, no dataset licence involved), fetched by
 # src/soccer_minimap/downloads.py -> resolve_media into data/demo_samples/tabletop/.
 media:

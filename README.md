@@ -66,7 +66,10 @@ Every notebook starts with these cells; they are repeated here for reference:
 Each notebook runs with `Runtime → Run all` in a fresh Colab runtime, downloads the data and weights it needs and
 follows the structure *Environment setup · Dataset loading · Image-processing algorithms · Experimental procedures ·
 Results and visualization · Conclusions*. Parameters are at the top of each notebook, and intermediate steps are
-shown one by one.
+shown one by one. No Google Drive mount, token or GPU is needed: SoccerNet-GSR is read from Hugging Face, and our
+weights and tabletop recordings come from public Drive links (`configs/weights.yaml`, downloaded with gdown). The
+two training notebooks default to `TRAIN = False` (download our weights and validate them); `TRAIN = True` repeats
+the training on a Colab GPU.
 
 | Notebook | Content | |
 |---|---|---|
